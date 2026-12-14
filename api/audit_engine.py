@@ -1,8 +1,9 @@
-"""Core Ground Truth Extraction, Directory Search, and Listing Audit Engine."""
+"""Professional Ground Truth Crawler, Directory Search, and Listing Audit Engine."""
 
+import json
 import os
 import re
-from urllib.parse import urlparse, quote_plus
+from urllib.parse import urlparse, quote_plus, urljoin
 import httpx
 from bs4 import BeautifulSoup
 
@@ -15,6 +16,7 @@ HEADERS = {
 }
 
 PHONE_RE = re.compile(r"(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}")
+EMAIL_RE = re.compile(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}")
 
 
 def normalize_domain(url: str) -> str:
@@ -30,8 +32,43 @@ def normalize_phone(phone: str) -> str:
     return digits[-10:] if len(digits) >= 10 else digits
 
 
+def _parse_json_ld(soup: BeautifulSoup) -> dict:
+    """Extract structured Schema.org data (Hotel, LocalBusiness, Organization)."""
+    info = {}
+    for script in soup.find_all("script", type="application/ld+json"):
+        try:
+            data = json.loads(script.string or "")
+        except Exception:
+            continue
+        items = data if isinstance(data, list) else [data]
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            if item.get("name") and not info.get("name"):
+                info["name"] = str(item["name"]).strip()
+            if item.get("telephone") and not info.get("phone"):
+                info["phone"] = str(item["telephone"]).strip()
+            if item.get("email") and not info.get("email"):
+                info["email"] = str(item["email"]).strip()
+            if item.get("description") and not info.get("description"):
+                info["description"] = str(item["description"]).strip()[:240]
+            addr = item.get("address")
+            if isinstance(addr, dict) and not info.get("address"):
+                parts = [
+                    addr.get("streetAddress", ""),
+                    addr.get("addressLocality", ""),
+                    addr.get("addressRegion", ""),
+                    addr.get("postalCode", ""),
+                ]
+                joined = ", ".join(p.strip() for p in parts if p and str(p).strip())
+                if joined:
+                    info["address"] = joined
+                    info["city"] = str(addr.get("addressLocality", "")).strip()
+    return info
+
+
 async def extract_ground_truth(website_url: str) -> dict:
-    """Fetch target business website and extract Name, Phone, Domain, and Title."""
+    """Crawl target website + contact/about pages to extract full NAP & Ground Truth."""
     if not website_url.startswith(("http://", "https://")):
         website_url = f"https://{website_url}"
 
@@ -41,39 +78,84 @@ async def extract_ground_truth(website_url: str) -> dict:
         "domain": domain,
         "business_name": domain.split(".")[0].replace("-", " ").title(),
         "phone": "",
+        "email": "",
+        "address": "",
+        "city": "",
+        "description": "",
         "title": "",
         "error": None,
     }
 
     try:
-        async with httpx.AsyncClient(headers=HEADERS, follow_redirects=True, timeout=12.0) as client:
+        async with httpx.AsyncClient(headers=HEADERS, follow_redirects=True, timeout=10.0) as client:
             resp = await client.get(website_url)
             resp.raise_for_status()
             soup = BeautifulSoup(resp.text, "html.parser")
 
+            # 1. Schema.org JSON-LD
+            ld = _parse_json_ld(soup)
+            for k in ("phone", "email", "address", "city", "description"):
+                if ld.get(k):
+                    result[k] = ld[k]
+
+            # 2. Business Name
             og_site = soup.find("meta", property="og:site_name")
             og_title = soup.find("meta", property="og:title")
             title_tag = soup.title.string.strip() if soup.title and soup.title.string else ""
             h1_tag = soup.find("h1")
             h1_text = h1_tag.get_text(" ", strip=True) if h1_tag else ""
+            meta_desc = soup.find("meta", attrs={"name": "description"})
 
             raw_name = (
-                (og_site.get("content", "").strip() if og_site else "")
+                ld.get("name")
+                or (og_site.get("content", "").strip() if og_site else "")
                 or (og_title.get("content", "").strip() if og_title else "")
                 or title_tag
                 or h1_text
             )
             if raw_name:
-                # Trim common separators like " | Official Site" or " - Home"
                 clean_name = re.split(r"\s*[\|\-–—:]\s*", raw_name)[0].strip()
                 if len(clean_name) >= 3:
                     result["business_name"] = clean_name
 
+            if not result["description"] and meta_desc and meta_desc.get("content"):
+                result["description"] = meta_desc["content"].strip()[:240]
+
             result["title"] = title_tag
             text = soup.get_text(" ", strip=True)
-            phones = PHONE_RE.findall(text)
-            if phones:
-                result["phone"] = phones[0].strip()
+            if not result["phone"]:
+                phones = PHONE_RE.findall(text)
+                if phones:
+                    result["phone"] = phones[0].strip()
+            if not result["email"]:
+                emails = [e for e in EMAIL_RE.findall(text) if not e.endswith((".png", ".jpg", ".svg"))]
+                if emails:
+                    result["email"] = emails[0].strip()
+
+            # 3. Crawl /contact or /about if phone or address is still missing
+            if not result["phone"] or not result["address"]:
+                for path in ("/contact", "/contact-us", "/about"):
+                    try:
+                        sub = await client.get(urljoin(website_url, path), timeout=5.0)
+                        if sub.status_code == 200:
+                            sub_soup = BeautifulSoup(sub.text, "html.parser")
+                            sub_ld = _parse_json_ld(sub_soup)
+                            for k in ("phone", "email", "address", "city"):
+                                if not result[k] and sub_ld.get(k):
+                                    result[k] = sub_ld[k]
+                            sub_text = sub_soup.get_text(" ", strip=True)
+                            if not result["phone"]:
+                                p = PHONE_RE.findall(sub_text)
+                                if p:
+                                    result["phone"] = p[0].strip()
+                            if not result["email"]:
+                                em = [e for e in EMAIL_RE.findall(sub_text) if not e.endswith((".png", ".jpg", ".svg"))]
+                                if em:
+                                    result["email"] = em[0].strip()
+                            if result["phone"] and result["address"]:
+                                break
+                    except Exception:
+                        continue
     except Exception as exc:
         result["error"] = str(exc)
 
@@ -87,25 +169,23 @@ async def search_directory(dir_domain: str, business_name: str, phone: str = "")
 
     if serper_key:
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
+            async with httpx.AsyncClient(timeout=8.0) as client:
                 r = await client.post(
                     "https://google.serper.dev/search",
                     headers={"X-API-KEY": serper_key, "Content-Type": "application/json"},
                     json={"q": query, "num": 3},
                 )
                 if r.status_code == 200:
-                    organic = r.json().get("organic", [])
-                    for item in organic:
+                    for item in r.json().get("organic", []):
                         link = item.get("link", "")
                         if dir_domain in normalize_domain(link):
                             return link
         except Exception:
             pass
 
-    # DuckDuckGo HTML fallback (no API key required)
     try:
         ddg_url = f"https://html.duckduckgo.com/html/?q={quote_plus(query)}"
-        async with httpx.AsyncClient(headers=HEADERS, follow_redirects=True, timeout=10.0) as client:
+        async with httpx.AsyncClient(headers=HEADERS, follow_redirects=True, timeout=8.0) as client:
             r = await client.get(ddg_url)
             if r.status_code == 200:
                 soup = BeautifulSoup(r.text, "html.parser")
@@ -143,15 +223,15 @@ async def audit_listing(directory: dict, ground_truth: dict) -> dict:
             "site_name": dir_name,
             "site_url": dir_url,
             "preview_url": "",
+            "signup_url": signup_url,
             "outreach_status": "Opportunity",
             "outreach_notes": " ".join(note_parts),
             "am_review_status": "Pending",
         }
 
-    # Fetch the preview URL to audit NAP & Website URL
     issues = []
     try:
-        async with httpx.AsyncClient(headers=HEADERS, follow_redirects=True, timeout=10.0) as client:
+        async with httpx.AsyncClient(headers=HEADERS, follow_redirects=True, timeout=8.0) as client:
             r = await client.get(preview_url)
             if r.status_code >= 400:
                 issues.append(f"Preview URL returned HTTP {r.status_code}")
@@ -176,6 +256,7 @@ async def audit_listing(directory: dict, ground_truth: dict) -> dict:
             "site_name": dir_name,
             "site_url": dir_url,
             "preview_url": preview_url,
+            "signup_url": signup_url,
             "outreach_status": "Exist with Error",
             "outreach_notes": "; ".join(issues),
             "am_review_status": "Needs Update",
@@ -185,6 +266,7 @@ async def audit_listing(directory: dict, ground_truth: dict) -> dict:
         "site_name": dir_name,
         "site_url": dir_url,
         "preview_url": preview_url,
+        "signup_url": signup_url,
         "outreach_status": "Already Exist",
         "outreach_notes": "Verified: Name, website, and contact details match.",
         "am_review_status": "Approved",

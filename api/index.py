@@ -60,7 +60,7 @@ async def run_audit(req: AuditRequest):
         gt["phone"] = req.phone.strip()
 
     dirs = [d.model_dump() for d in req.directories] if req.directories else DEFAULT_DIRECTORIES
-    sem = asyncio.Semaphore(5)
+    sem = asyncio.Semaphore(12)
 
     async def bounded_audit(d: dict):
         async with sem:

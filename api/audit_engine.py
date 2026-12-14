@@ -17,6 +17,20 @@ HEADERS = {
 
 PHONE_RE = re.compile(r"(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}")
 EMAIL_RE = re.compile(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}")
+ADDRESS_RE = re.compile(
+    r"\b\d{1,5}\s+[A-Za-z0-9.\s]{2,40}\s+(?:St|Street|Ave|Avenue|Blvd|Boulevard|Rd|Road|Dr|Drive|Ln|Lane|Way|Pkwy|Parkway|Hwy|Highway|Ct|Court|Pl|Place)\b[^\n]{0,40},\s*[A-Za-z\s]{2,25},?\s*[A-Z]{2}\s*\d{5}(?:-\d{4})?\b"
+)
+
+
+def _extract_address_from_soup(soup: BeautifulSoup, text: str) -> str:
+    """Extract street address from <address> tag or US address regex."""
+    addr_tag = soup.find("address")
+    if addr_tag:
+        t = addr_tag.get_text(" ", strip=True)
+        if len(t) > 8:
+            return t[:140]
+    m = ADDRESS_RE.search(text)
+    return m.group(0).strip() if m else ""
 
 
 def normalize_domain(url: str) -> str:
@@ -139,6 +153,8 @@ async def extract_ground_truth(website_url: str) -> dict:
                 emails = [e for e in EMAIL_RE.findall(text) if not e.endswith((".png", ".jpg", ".svg"))]
                 if emails:
                     result["email"] = emails[0].strip()
+            if not result["address"]:
+                result["address"] = _extract_address_from_soup(soup, text)
 
             # 3. Crawl /contact or /about if phone or address is still missing
             if not result["phone"] or not result["address"]:
@@ -160,6 +176,8 @@ async def extract_ground_truth(website_url: str) -> dict:
                                 em = [e for e in EMAIL_RE.findall(sub_text) if not e.endswith((".png", ".jpg", ".svg"))]
                                 if em:
                                     result["email"] = em[0].strip()
+                            if not result["address"]:
+                                result["address"] = _extract_address_from_soup(sub_soup, sub_text)
                             if result["phone"] and result["address"]:
                                 break
                     except Exception:

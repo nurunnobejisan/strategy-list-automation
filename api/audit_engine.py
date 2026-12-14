@@ -187,14 +187,39 @@ async def extract_ground_truth(website_url: str, known_domains: set[str] | None 
         "description": "",
         "title": "",
         "outbound_matches": {},
+        "confidence": {"name": "low", "phone": "low", "address": "low", "domain": "high"},
         "error": None,
     }
 
     async with httpx.AsyncClient(headers=HEADERS, follow_redirects=True, timeout=TIMEOUT) as client:
         resp = await _fetch_with_retry(client, website_url)
-        if not resp or resp.status_code >= 400:
-            result["error"] = f"HTTP {resp.status_code}" if resp else "Connection failed"
-            return result
+        # Smart Fallback Fetcher (r.jina.ai) for 403/503 or minimal SPA shells
+        visible_len = len(BeautifulSoup(resp.text, "html.parser").get_text(" ", strip=True)) if resp and resp.text else 0
+        if not resp or resp.status_code in (403, 503) or (resp.status_code >= 400) or visible_len < 300:
+            jina_resp = await _fetch_with_retry(client, f"https://r.jina.ai/{website_url}", timeout=httpx.Timeout(6.0, connect=3.0))
+            if jina_resp and jina_resp.status_code == 200 and len(jina_resp.text) > 100:
+                jtext = jina_resp.text
+                if not result["phone"]:
+                    p = PHONE_RE.findall(jtext)
+                    if p:
+                        result["phone"] = p[0].strip()
+                if not result["email"]:
+                    em = [e for e in EMAIL_RE.findall(jtext) if not e.endswith((".png", ".jpg", ".svg"))]
+                    if em:
+                        result["email"] = em[0].strip()
+                if not result["address"]:
+                    m = ADDRESS_RE.search(jtext)
+                    if m:
+                        result["address"] = m.group(0).strip()
+                if not resp or resp.status_code >= 400:
+                    result["error"] = f"Primary HTTP {resp.status_code if resp else 'fail'} (recovered via reader)"
+                    result["confidence"]["name"] = "medium"
+                    result["confidence"]["phone"] = "medium" if result["phone"] else "low"
+                    result["confidence"]["address"] = "medium" if result["address"] else "low"
+                    return result
+            elif not resp or resp.status_code >= 400:
+                result["error"] = f"HTTP {resp.status_code}" if resp else "Connection failed"
+                return result
 
         # Update canonical final domain after redirects
         result["domain"] = normalize_domain(str(resp.url))
@@ -289,6 +314,12 @@ async def extract_ground_truth(website_url: str, known_domains: set[str] | None 
                             result["address"] = m.group(0).strip()
                             break
 
+    result["confidence"] = {
+        "name": "high" if result["business_name"] != slug_name else "medium",
+        "phone": "high" if result["phone"] else "low",
+        "address": "high" if result["address"] else "low",
+        "domain": "high",
+    }
     return result
 
 

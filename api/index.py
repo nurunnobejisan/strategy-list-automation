@@ -49,6 +49,8 @@ class AuditRequest(BaseModel):
     business_name: str | None = None
     phone: str | None = None
     force_refresh: bool = False
+    offset: int = 0
+    competitor_urls: list[str] = []
     directories: list[DirectoryItem] | None = None
 
 
@@ -130,7 +132,8 @@ async def stream_audit(req: AuditRequest):
     """Stream ground_truth, directory_result, and complete NDJSON events."""
     async def event_gen():
         start = time.monotonic()
-        dirs = [d.model_dump() for d in req.directories] if req.directories else DEFAULT_DIRECTORIES
+        all_dirs = [d.model_dump() for d in req.directories] if req.directories else DEFAULT_DIRECTORIES
+        dirs = all_dirs[req.offset:]
         known = {normalize_domain(d["url"]) for d in dirs}
 
         gt = await extract_ground_truth(req.website_url, known_domains=known)
@@ -140,6 +143,10 @@ async def stream_audit(req: AuditRequest):
             gt["phone"] = req.phone.strip()
 
         yield json.dumps({"type": "ground_truth", "data": gt}) + "\n"
+        comp_gts = []
+        for cu in (req.competitor_urls or [])[:2]:
+            if cu and cu.strip():
+                comp_gts.append(await extract_ground_truth(cu.strip(), known_domains=known))
 
         sem = asyncio.Semaphore(10)
         limits = httpx.Limits(max_connections=20, max_keepalive_connections=10)
@@ -181,9 +188,19 @@ async def stream_audit(req: AuditRequest):
                         counts["exist_with_error"] += 1
                     else:
                         counts["opportunity"] += 1
+                    if comp_gts and row["outreach_status"] in ("AM Approved", "Paid listing"):
+                        for cgt in comp_gts:
+                            crow, _ = await audit_listing(client, _, cgt, force_refresh=False)
+                            if crow["outreach_status"] in ("Already Exist", "Exist with Error"):
+                                row["competitor_gap"] = True
+                                tag = f"[Competitor Gap: Listed on {cgt['domain']}]"
+                                if tag not in row["outreach_notes"]:
+                                    row["outreach_notes"] = f"{tag} {row['outreach_notes']}".strip()
+                                break
                     yield json.dumps({"type": "directory_result", "row": row, "source": "cache" if hit else row.get("source", "search")}) + "\n"
 
         counts["elapsed_ms"] = int((time.monotonic() - start) * 1000)
+        counts["remaining_offset"] = (req.offset + counts["total"]) if counts["timed_out_count"] > 0 else None
         yield json.dumps({"type": "complete", "summary": counts}) + "\n"
 
     return StreamingResponse(event_gen(), media_type="application/x-ndjson")

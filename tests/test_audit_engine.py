@@ -146,3 +146,50 @@ def test_streaming_endpoint_event_sequence(monkeypatch):
     assert events[1]["type"] == "directory_result"
     assert events[-1]["type"] == "complete"
     assert events[-1]["summary"]["total"] == 1
+
+
+def test_jina_fallback_on_403(monkeypatch):
+    async def mock_handler(request: httpx.Request) -> httpx.Response:
+        if "r.jina.ai" in str(request.url):
+            return httpx.Response(200, text="Protected Hotel — Official Website\nWelcome to Protected Hotel.\nPhone: (317) 555-0199\n100 Market St, Indianapolis, IN 46204\nBook your stay today.")
+        return httpx.Response(403, text="Forbidden")
+
+    transport = httpx.MockTransport(mock_handler)
+    orig_client = httpx.AsyncClient
+
+    def patched_client(*args, **kwargs):
+        kwargs["transport"] = transport
+        return orig_client(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", patched_client)
+    gt = asyncio.run(extract_ground_truth("https://protected-hotel.com/"))
+    assert gt["phone"] == "(317) 555-0199"
+    assert "100 Market St" in gt["address"]
+    assert gt["confidence"]["phone"] == "medium"
+
+
+def test_streaming_offset_pagination(monkeypatch):
+    from fastapi.testclient import TestClient
+    import json
+    from api.index import app
+
+    async def fake_gt(url, known_domains=None):
+        return {"website_url": url, "domain": "demo.com", "business_name": "Demo Hotel", "phone": "", "address": "", "outbound_matches": {}}
+
+    async def fake_audit(client, d, gt, force_refresh=False):
+        return {"site_name": d["name"], "site_url": d["url"], "preview_url": "", "signup_url": "", "outreach_status": "AM Approved", "outreach_notes": "Test", "am_review_status": "Not started", "source": "search"}, False
+
+    monkeypatch.setattr("api.index.extract_ground_truth", fake_gt)
+    monkeypatch.setattr("api.index.audit_listing", fake_audit)
+
+    tc = TestClient(app)
+    res = tc.post("/api/audit/stream", json={
+        "website_url": "https://demo.com",
+        "offset": 1,
+        "directories": [{"name": "D1", "url": "https://d1.com"}, {"name": "D2", "url": "https://d2.com"}]
+    })
+    assert res.status_code == 200
+    events = [json.loads(line) for line in res.text.strip().splitlines() if line.strip()]
+    dir_events = [e for e in events if e["type"] == "directory_result"]
+    assert len(dir_events) == 1
+    assert dir_events[0]["row"]["site_name"] == "D2"

@@ -226,6 +226,19 @@
         <input id="bizPhone" type="text" placeholder="Phone Number (auto-detected)" aria-label="Phone Number" />
         <input id="bizAddress" type="text" placeholder="Address / City (auto-detected)" aria-label="Address" />
       </div>
+      <details style="margin-top:12px;">
+        <summary style="cursor:pointer;font-size:0.82rem;color:var(--text-secondary);font-weight:500;">Compare Competitor Citations (Optional, up to 2 URLs)</summary>
+        <div class="grid-3" style="margin-top:8px;">
+          <input id="comp1" type="url" placeholder="https://competitor-1.com/" aria-label="Competitor 1 URL" />
+          <input id="comp2" type="url" placeholder="https://competitor-2.com/" aria-label="Competitor 2 URL" />
+        </div>
+      </details>
+      <details id="kitPanel" style="margin-top:8px;">
+        <summary style="cursor:pointer;font-size:0.82rem;color:var(--text-secondary);font-weight:500;">Citation Submission Kit (1-Click Copy)</summary>
+        <div id="kitBody" style="margin-top:8px;padding:10px;background:var(--bg-elevated);border:1px solid var(--border-subtle);border-radius:8px;font-size:0.82rem;color:var(--text-secondary);">
+          Run Extract Info or Audit to populate your submission kit.
+        </div>
+      </details>
       <div id="statusMsg" class="status-msg" role="status" aria-live="polite"></div>
       <div id="funLoader" class="fun-loader" aria-live="polite">
         <div id="funAnim"></div>
@@ -248,6 +261,7 @@
           <button class="tab" data-filter="Exist with Error">Exist with Error</button>
           <button class="tab" data-filter="AM Approved">AM Approved</button>
           <button class="tab" data-filter="Paid listing">Paid listing</button>
+          <button class="tab" data-filter="COMPETITOR_GAP">Competitor Gaps</button>
         </div>
         <input id="searchBox" type="text" placeholder="Filter by site or notes..." style="max-width:220px;min-height:34px;" aria-label="Filter results" />
         <div class="row">
@@ -352,6 +366,7 @@
       $('resultsCard').style.display = 'block';
       renderTable();
 
+      const compUrls = [$('comp1').value.trim(), $('comp2').value.trim()].filter(Boolean);
       const res = await fetch('/api/audit/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -359,7 +374,9 @@
           website_url: url,
           business_name: bizName || null,
           phone: phone || null,
-          force_refresh: forceRefresh
+          force_refresh: forceRefresh,
+          offset: window._auditOffset || 0,
+          competitor_urls: compUrls
         })
       });
 
@@ -381,6 +398,11 @@
             $('bizName').value = gt.business_name || '';
             $('bizPhone').value = gt.phone || '';
             $('bizAddress').value = gt.address || gt.city || '';
+            $('kitBody').innerHTML = `
+              <div><strong>Name:</strong> ${gt.business_name || '—'} | <strong>Phone:</strong> ${gt.phone || '—'}</div>
+              <div><strong>Address:</strong> ${gt.address || gt.city || '—'} | <strong>Email:</strong> ${gt.email || '—'}</div>
+              <div><strong>150-char Summary:</strong> ${(gt.description || '').slice(0, 150) || '—'}</div>
+            `;
           } else if (ev.type === 'directory_result') {
             const r = ev.row;
             allRows.push(r);
@@ -427,7 +449,7 @@
     function renderTable() {
       const q = ($('searchBox')?.value || '').trim().toLowerCase();
       const filtered = allRows.filter(r => {
-        const matchTab = currentFilter === 'ALL' || r.outreach_status === currentFilter;
+        const matchTab = currentFilter === 'ALL' || (currentFilter === 'COMPETITOR_GAP' ? Boolean(r.competitor_gap) : r.outreach_status === currentFilter);
         const matchQ = !q || r.site_name.toLowerCase().includes(q) || (r.outreach_notes || '').toLowerCase().includes(q);
         return matchTab && matchQ;
       });

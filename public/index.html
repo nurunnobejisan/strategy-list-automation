@@ -180,6 +180,11 @@
     .b-opp { background: rgba(14, 165, 233, 0.14); color: var(--status-info); }
     .status-msg { color: var(--text-secondary); font-size: 0.84rem; margin-top: 10px; min-height: 20px; }
 
+    @media print {
+      body { background: #fff !important; }
+      .card:first-of-type, .toolbar, button, details, .fun-loader { display: none !important; }
+      #summaryModal { position: static !important; display: block !important; background: #fff !important; }
+    }
     @media (max-width: 640px) {
       button, .tab, input[type="text"], input[type="url"] { min-height: 44px; }
     }
@@ -298,6 +303,7 @@
           <button id="copyTsvBtn" class="secondary">Copy for Google Sheets</button>
           <button id="exportCsvBtn" class="secondary">Export CSV</button>
           <button id="exportXlsxBtn">Export Excel (.xlsx)</button>
+          <button id="summaryBtn" class="secondary">Shareable Summary</button>
         </div>
       </div>
       <div style="overflow-x:auto;">
@@ -457,6 +463,7 @@
               const fa = ns.field_accuracy || {};
               $('napBreakdown').innerHTML = `<span>Domain: <strong>${fa.domain_pct ?? 0}%</strong></span><span>Name: <strong>${fa.name_pct ?? 0}%</strong></span><span>Phone: <strong>${fa.phone_pct ?? 0}%</strong></span><span>Address: <strong>${fa.address_pct ?? 0}%</strong></span>`;
             }
+            saveSnapshot({ website_url: $('websiteUrl').value.trim(), domain: $('websiteUrl').value.trim(), business_name: $('bizName').value.trim() }, allRows, ev.nap_score);
             $('statusMsg').textContent = `Complete: ${s.total} audited in ${(s.elapsed_ms / 1000).toFixed(1)}s (${s.cache_hits} cache hits).`;
           }
         }
@@ -625,6 +632,56 @@
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(masterRows), 'Master Combined');
       XLSX.writeFile(wb, 'master-strategy-list.xlsx');
     };
+
+    function saveSnapshot(gt, rows, napScore) {
+      const snaps = JSON.parse(localStorage.getItem('sla_snapshots') || '[]');
+      snaps.unshift({
+        snapshot_id: 'snap_' + Date.now(),
+        created_at: new Date().toISOString(),
+        label: `${gt.business_name || gt.domain} — ${new Date().toLocaleDateString()}`,
+        target_url: gt.website_url,
+        canonical_domain: gt.domain,
+        ground_truth: gt,
+        nap_score: napScore,
+        results: rows
+      });
+      localStorage.setItem('sla_snapshots', JSON.stringify(snaps.slice(0, 20)));
+    }
+
+    $('summaryBtn').onclick = () => {
+      const exist = allRows.filter(r => r.outreach_status === 'Already Exist');
+      const errs = allRows.filter(r => r.outreach_status === 'Exist with Error').slice(0, 5);
+      const opps = allRows.filter(r => r.outreach_status !== 'Already Exist' && r.outreach_status !== 'Exist with Error').slice(0, 5);
+      $('summaryContent').innerHTML = `
+        <p><strong>Client:</strong> ${$('bizName').value || '—'} | <strong>Phone:</strong> ${$('bizPhone').value || '—'} | <strong>Address:</strong> ${$('bizAddress').value || '—'}</p>
+        <p><strong>Scorecard:</strong> ${allRows.length} Audited • ${exist.length} Already Exist • ${errs.length} Errors • ${opps.length} Opportunities • <strong>NAP Score:</strong> ${$('napScoreVal').textContent}</p>
+        <h3 style="margin:12px 0 6px;font-size:0.95rem;">Top Priority Cleanup Items</h3>
+        <ul>${errs.map(r => `<li><strong>${r.site_name}</strong>: ${r.outreach_notes}</li>`).join('') || '<li>None</li>'}</ul>
+        <h3 style="margin:12px 0 6px;font-size:0.95rem;">Top New Opportunities</h3>
+        <ul>${opps.map(r => `<li><strong>${r.site_name}</strong> (${r.site_url})</li>`).join('') || '<li>None</li>'}</ul>
+      `;
+      $('summaryModal').style.display = 'block';
+    };
+
+    $('closeSummaryBtn').onclick = () => { $('summaryModal').style.display = 'none'; };
+    $('printSummaryBtn').onclick = () => window.print();
+    $('copySummaryMdBtn').onclick = async () => {
+      await navigator.clipboard.writeText($('summaryContent').innerText);
+      $('statusMsg').textContent = 'Copied Executive Summary to clipboard.';
+    };
   </script>
+  <div id="summaryModal" style="display:none;position:fixed;inset:0;background:rgba(16,24,40,0.6);z-index:50;padding:24px;overflow:auto;">
+    <div class="card" style="max-width:760px;margin:20px auto;position:relative;">
+      <div class="row" style="justify-content:space-between;margin-bottom:12px;">
+        <h2 style="margin:0;font-size:1.15rem;">Executive Citation Summary</h2>
+        <div class="row">
+          <button id="copySummaryMdBtn" class="secondary">Copy Markdown</button>
+          <button id="printSummaryBtn">Print / Save PDF</button>
+          <button id="closeSummaryBtn" class="secondary">Close</button>
+        </div>
+      </div>
+      <div id="summaryContent" style="font-size:0.86rem;line-height:1.6;"></div>
+    </div>
+  </div>
 </body>
 </html>

@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from api.directories import DEFAULT_DIRECTORIES
+from api.diff_engine import compare_snapshots
 from api.audit_engine import (
     HEADERS,
     TIMEOUT,
@@ -209,3 +210,13 @@ async def stream_audit(req: AuditRequest):
         yield json.dumps({"type": "complete", "summary": counts, "nap_score": nap_score}) + "\n"
 
     return StreamingResponse(event_gen(), media_type="application/x-ndjson")
+
+
+class DiffRequest(BaseModel):
+    baseline_snapshot: dict
+    current_snapshot: dict
+
+
+@app.post("/api/audit/diff")
+def audit_diff(req: DiffRequest):
+    return compare_snapshots(req.baseline_snapshot, req.current_snapshot)

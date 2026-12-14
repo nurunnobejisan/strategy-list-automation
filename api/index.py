@@ -17,6 +17,7 @@ from api.audit_engine import (
     HEADERS,
     TIMEOUT,
     audit_listing,
+    compute_nap_consistency_score,
     extract_ground_truth,
     normalize_domain,
 )
@@ -124,7 +125,8 @@ async def run_audit(req: AuditRequest):
         "cache_hits": cache_hits,
         "elapsed_seconds": round(time.monotonic() - start, 2),
     }
-    return {"ground_truth": gt, "summary": summary, "rows": rows}
+    nap_score = compute_nap_consistency_score(gt, rows)
+    return {"ground_truth": gt, "summary": summary, "nap_score": nap_score, "rows": rows}
 
 
 @app.post("/api/audit/stream")
@@ -151,6 +153,7 @@ async def stream_audit(req: AuditRequest):
         sem = asyncio.Semaphore(10)
         limits = httpx.Limits(max_connections=20, max_keepalive_connections=10)
         counts = {"total": 0, "already_exist": 0, "exist_with_error": 0, "opportunity": 0, "cache_hits": 0, "timed_out_count": 0}
+        streamed_rows = []
 
         async with httpx.AsyncClient(headers=HEADERS, follow_redirects=True, timeout=TIMEOUT, limits=limits) as client:
             async def run_one(d: dict):
@@ -178,6 +181,7 @@ async def stream_audit(req: AuditRequest):
                 done, pending = await asyncio.wait(pending, timeout=min(rem, 1.5), return_when=asyncio.FIRST_COMPLETED)
                 for t in done:
                     _, row, hit = t.result()
+                    streamed_rows.append(row)
                     counts["total"] += 1
                     if hit:
                         counts["cache_hits"] += 1
@@ -201,6 +205,7 @@ async def stream_audit(req: AuditRequest):
 
         counts["elapsed_ms"] = int((time.monotonic() - start) * 1000)
         counts["remaining_offset"] = (req.offset + counts["total"]) if counts["timed_out_count"] > 0 else None
-        yield json.dumps({"type": "complete", "summary": counts}) + "\n"
+        nap_score = compute_nap_consistency_score(gt, streamed_rows)
+        yield json.dumps({"type": "complete", "summary": counts, "nap_score": nap_score}) + "\n"
 
     return StreamingResponse(event_gen(), media_type="application/x-ndjson")

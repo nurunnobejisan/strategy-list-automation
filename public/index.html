@@ -239,6 +239,19 @@
           Run Extract Info or Audit to populate your submission kit.
         </div>
       </details>
+      <details id="batchPanel" style="margin-top:8px;">
+        <summary style="cursor:pointer;font-size:0.82rem;color:var(--text-secondary);font-weight:500;">Batch Mode (Multi-URL Queue — up to 25 sites)</summary>
+        <div style="margin-top:8px;">
+          <textarea id="batchUrls" rows="4" placeholder="Paste 1 URL per line (or Label, URL)" style="width:100%;padding:10px;border-radius:8px;border:1px solid var(--border-subtle);background:var(--bg-canvas);color:var(--text-primary);font-size:0.84rem;"></textarea>
+          <div class="row" style="margin-top:8px;">
+            <input id="batchFile" type="file" accept=".csv,.txt" style="font-size:0.8rem;" />
+            <button id="startBatchBtn">Start Batch</button>
+            <button id="pauseBatchBtn" class="secondary">Pause</button>
+            <button id="exportMasterXlsxBtn" class="secondary">Export Master (.xlsx)</button>
+          </div>
+          <div id="batchStatus" style="margin-top:8px;font-size:0.82rem;color:var(--text-secondary);"></div>
+        </div>
+      </details>
       <div id="statusMsg" class="status-msg" role="status" aria-live="polite"></div>
       <div id="funLoader" class="fun-loader" aria-live="polite">
         <div id="funAnim"></div>
@@ -246,6 +259,15 @@
       </div>
     </div>
 
+    <div id="napCard" class="card" style="display:none;margin-bottom:16px;">
+      <div class="row" style="justify-content:space-between;">
+        <div>
+          <div style="font-size:0.75rem;text-transform:uppercase;color:var(--text-muted);letter-spacing:.05em;">NAP Consistency Score</div>
+          <div style="font-size:1.75rem;font-weight:700;" id="napScoreVal">—</div>
+        </div>
+        <div id="napBreakdown" style="display:flex;gap:16px;flex-wrap:wrap;font-size:0.82rem;color:var(--text-secondary);"></div>
+      </div>
+    </div>
     <div id="statsGrid" class="stats" style="display:none;">
       <div class="stat"><div class="label">Total Checked</div><div id="sTotal" class="val">0</div></div>
       <div class="stat"><div class="label">Already Exist</div><div id="sExist" class="val" style="color:var(--status-success)">0</div></div>
@@ -265,6 +287,14 @@
         </div>
         <input id="searchBox" type="text" placeholder="Filter by site or notes..." style="max-width:220px;min-height:34px;" aria-label="Filter results" />
         <div class="row">
+        <div class="row">
+          <select id="quickFilterExport" style="min-height:40px;padding:0 10px;border-radius:8px;border:1px solid var(--border-subtle);background:var(--bg-elevated);color:var(--text-primary);font-size:0.84rem;">
+            <option value="">Quick Export Filtered...</option>
+            <option value="ERROR">Copy Errors Only (TSV)</option>
+            <option value="OPP">Copy Opportunities Only (TSV)</option>
+            <option value="GAP">Copy Competitor Gaps (TSV)</option>
+            <option value="ACTIONABLE">Copy All Actionable (TSV)</option>
+          </select>
           <button id="copyTsvBtn" class="secondary">Copy for Google Sheets</button>
           <button id="exportCsvBtn" class="secondary">Export CSV</button>
           <button id="exportXlsxBtn">Export Excel (.xlsx)</button>
@@ -420,6 +450,13 @@
             renderTable();
           } else if (ev.type === 'complete') {
             const s = ev.summary;
+            if (ev.nap_score) {
+              const ns = ev.nap_score;
+              $('napCard').style.display = 'block';
+              $('napScoreVal').textContent = ns.score !== null ? `${ns.score}/100 (Grade ${ns.grade})` : 'N/A';
+              const fa = ns.field_accuracy || {};
+              $('napBreakdown').innerHTML = `<span>Domain: <strong>${fa.domain_pct ?? 0}%</strong></span><span>Name: <strong>${fa.name_pct ?? 0}%</strong></span><span>Phone: <strong>${fa.phone_pct ?? 0}%</strong></span><span>Address: <strong>${fa.address_pct ?? 0}%</strong></span>`;
+            }
             $('statusMsg').textContent = `Complete: ${s.total} audited in ${(s.elapsed_ms / 1000).toFixed(1)}s (${s.cache_hits} cache hits).`;
           }
         }
@@ -525,6 +562,68 @@
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, 'Strategy List');
       XLSX.writeFile(wb, 'strategy-list-audit.xlsx');
+    };
+
+    $('quickFilterExport').onchange = async (e) => {
+      const mode = e.target.value;
+      if (!mode) return;
+      let subset = allRows;
+      if (mode === 'ERROR') subset = allRows.filter(r => r.outreach_status === 'Exist with Error');
+      else if (mode === 'OPP') subset = allRows.filter(r => r.outreach_status === 'AM Approved' || r.outreach_status === 'Paid listing');
+      else if (mode === 'GAP') subset = allRows.filter(r => Boolean(r.competitor_gap));
+      else if (mode === 'ACTIONABLE') subset = allRows.filter(r => r.outreach_status !== 'Already Exist');
+      const headers = ['Site Name', 'Site URL', 'Domain Authority', 'Preview URL', 'AM Review Status', 'Outreach Status', 'Outreach Notes'];
+      const tsv = [headers.join('\t'), ...subset.map(r =>
+        [r.site_name, r.site_url, r.domain_authority || '', r.preview_url, r.am_review_status, r.outreach_status, r.outreach_notes]
+          .map(v => String(v || '').replace(/[\t\n\r]+/g, ' ')).join('\t')
+      )].join('\n');
+      await navigator.clipboard.writeText(tsv);
+      $('statusMsg').textContent = `Copied ${subset.length} filtered rows (${mode}) to clipboard.`;
+      e.target.value = '';
+    };
+
+    let batchPaused = false;
+    let batchResults = JSON.parse(localStorage.getItem('sla_batch_results') || '[]');
+
+    $('batchFile').onchange = async (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      $('batchUrls').value = await f.text();
+    };
+
+    $('pauseBatchBtn').onclick = () => {
+      batchPaused = !batchPaused;
+      $('pauseBatchBtn').textContent = batchPaused ? 'Resume' : 'Pause';
+    };
+
+    $('startBatchBtn').onclick = async () => {
+      const lines = $('batchUrls').value.split('\n').map(l => l.trim()).filter(Boolean).slice(0, 25);
+      if (!lines.length) return alert('Paste at least 1 URL in Batch Mode.');
+      batchPaused = false;
+      batchResults = [];
+      for (let i = 0; i < lines.length; i++) {
+        while (batchPaused) await new Promise(r => setTimeout(r, 400));
+        const parts = lines[i].split(',').map(s => s.trim());
+        const url = parts.length > 1 ? parts[1] : parts[0];
+        $('batchStatus').textContent = `Running ${i + 1}/${lines.length}: ${url}`;
+        await runStreamAudit(url, '', '', $('forceRefresh').checked);
+        batchResults.push({ clientName: $('bizName').value || url, clientUrl: url, rows: [...allRows] });
+        localStorage.setItem('sla_batch_results', JSON.stringify(batchResults));
+      }
+      $('batchStatus').textContent = `Batch complete: ${batchResults.length} properties audited.`;
+    };
+
+    $('exportMasterXlsxBtn').onclick = () => {
+      if (typeof XLSX === 'undefined') return alert('Excel library loading...');
+      if (!batchResults.length) return alert('No batch results yet.');
+      const wb = XLSX.utils.book_new();
+      const masterHeaders = ['Client Name', 'Client URL', 'Site Name', 'Site URL', 'Domain Authority', 'Preview URL', 'AM Review Status', 'Outreach Status', 'Outreach Notes'];
+      const masterRows = [masterHeaders];
+      batchResults.forEach(b => {
+        b.rows.forEach(r => masterRows.push([b.clientName, b.clientUrl, r.site_name, r.site_url, r.domain_authority || '', r.preview_url, r.am_review_status, r.outreach_status, r.outreach_notes]));
+      });
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(masterRows), 'Master Combined');
+      XLSX.writeFile(wb, 'master-strategy-list.xlsx');
     };
   </script>
 </body>

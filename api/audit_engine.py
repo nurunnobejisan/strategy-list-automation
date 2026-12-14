@@ -521,3 +521,80 @@ async def audit_listing(
 
     set_cached(cache_key, row)
     return row, False
+
+
+def compute_nap_consistency_score(ground_truth: dict, audit_rows: list[dict]) -> dict:
+    """Compute 0-100 NAP Consistency Score across active listings (Already Exist & Exist with Error)."""
+    active = [r for r in audit_rows if r.get("outreach_status") in ("Already Exist", "Exist with Error")]
+    if not active:
+        return {
+            "score": None,
+            "grade": "N/A",
+            "active_listings_count": 0,
+            "exact_match_count": 0,
+            "error_count": 0,
+            "field_accuracy": {"domain_pct": 0, "name_pct": 0, "phone_pct": 0, "address_pct": 0},
+            "top_issues": ["No active listings found yet"],
+        }
+
+    has_addr = bool((ground_truth.get("address") or "").strip())
+    has_phone = bool(normalize_phone(ground_truth.get("phone", "")))
+    w_dom, w_name = 0.35, 0.30
+    w_phone = 0.25 if has_phone else 0.0
+    w_addr = 0.10 if has_addr else 0.0
+    total_w = w_dom + w_name + w_phone + w_addr
+
+    dom_scores, name_scores, phone_scores, addr_scores = [], [], [], []
+    exact_count = 0
+    url_errors = 0
+    phone_errors = 0
+
+    for r in active:
+        notes = (r.get("outreach_notes") or "").lower()
+        is_exact = r.get("outreach_status") == "Already Exist"
+        if is_exact:
+            exact_count += 1
+            dom_scores.append(1.0)
+            name_scores.append(1.0)
+            phone_scores.append(1.0)
+            addr_scores.append(1.0)
+        else:
+            d_ok = 0.0 if ("website" in notes or "url" in notes or "http" in notes or "soft-404" in notes) else 1.0
+            n_ok = 0.5 if "partial business name" in notes else (0.0 if "name mismatch" in notes else 1.0)
+            p_ok = 0.0 if "phone" in notes else 1.0
+            a_ok = 0.0 if "address" in notes else 1.0
+            if d_ok == 0.0:
+                url_errors += 1
+            if p_ok == 0.0:
+                phone_errors += 1
+            dom_scores.append(d_ok)
+            name_scores.append(n_ok)
+            phone_scores.append(p_ok)
+            addr_scores.append(a_ok)
+
+    avg = lambda xs: sum(xs) / len(xs) if xs else 0.0
+    d_avg, n_avg, p_avg, a_avg = avg(dom_scores), avg(name_scores), avg(phone_scores), avg(addr_scores)
+    weighted = (d_avg * w_dom + n_avg * w_name + p_avg * w_phone + a_avg * w_addr) / total_w
+    score = round(weighted * 100)
+    grade = "A" if score >= 90 else "B" if score >= 80 else "C" if score >= 70 else "D" if score >= 60 else "F"
+
+    issues = []
+    if phone_errors:
+        issues.append(f"{phone_errors} listings have phone mismatches or missing numbers")
+    if url_errors:
+        issues.append(f"{url_errors} listings point to outdated or non-canonical URLs")
+
+    return {
+        "score": score,
+        "grade": grade,
+        "active_listings_count": len(active),
+        "exact_match_count": exact_count,
+        "error_count": len(active) - exact_count,
+        "field_accuracy": {
+            "domain_pct": round(d_avg * 100),
+            "name_pct": round(n_avg * 100),
+            "phone_pct": round(p_avg * 100) if has_phone else 100,
+            "address_pct": round(a_avg * 100) if has_addr else 100,
+        },
+        "top_issues": issues,
+    }

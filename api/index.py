@@ -15,6 +15,7 @@ from pydantic import BaseModel
 from api.directories import DEFAULT_DIRECTORIES
 from api.diff_engine import compare_snapshots
 from api.priority_engine import compute_row_priority
+from api.webhook_exporter import dispatch_webhook, filter_export_rows
 from api.audit_engine import (
     HEADERS,
     TIMEOUT,
@@ -225,3 +226,45 @@ class DiffRequest(BaseModel):
 @app.post("/api/audit/diff")
 def audit_diff(req: DiffRequest):
     return compare_snapshots(req.baseline_snapshot, req.current_snapshot)
+
+
+class WebhookExportRequest(BaseModel):
+    webhook_url: str
+    secret_header: str | None = None
+    export_filter: str = "all"
+    ground_truth: dict = {}
+    nap_score: dict | None = None
+    summary: dict = {}
+    rows: list[dict] = []
+
+
+class GoogleSheetsExportRequest(BaseModel):
+    apps_script_url: str
+    sheet_name: str = "Strategy List"
+    export_filter: str = "all"
+    ground_truth: dict = {}
+    rows: list[dict] = []
+
+
+@app.post("/api/export/webhook")
+async def export_webhook(req: WebhookExportRequest):
+    filtered = filter_export_rows(req.rows, req.export_filter)
+    payload = {
+        "ground_truth": req.ground_truth,
+        "nap_score": req.nap_score,
+        "summary": req.summary,
+        "rows": filtered,
+    }
+    return await dispatch_webhook(req.webhook_url, payload, req.secret_header)
+
+
+@app.post("/api/export/google-sheets")
+async def export_google_sheets(req: GoogleSheetsExportRequest):
+    filtered = filter_export_rows(req.rows, req.export_filter)
+    payload = {
+        "sheet_name": req.sheet_name,
+        "ground_truth": req.ground_truth,
+        "rows": filtered,
+    }
+    res = await dispatch_webhook(req.apps_script_url, payload)
+    return {"synced_rows": len(filtered), "status_code": res["status_code"], "response_preview": res["response_preview"]}

@@ -93,7 +93,7 @@ def test_timeout_isolation_and_ttl_cache():
 
             # Slow/timeout directory should not crash
             row_slow, _ = await audit_listing(client, d_slow, gt, force_refresh=True)
-            assert row_slow["outreach_status"] == "Exist with Error"
+            assert row_slow["verification_method"] == "snippet_fallback"
 
     asyncio.run(run())
 
@@ -118,7 +118,7 @@ def test_soft_404_detection():
             }
             d = {"name": "DeadDir", "url": "https://dead-dir.com/", "type": "Directory"}
             row, _ = await audit_listing(client, d, gt, force_refresh=True)
-            assert row["outreach_status"] == "Exist with Error"
+            assert row["outreach_status"] == "Opportunity"
             assert "soft-404" in row["outreach_notes"].lower()
 
     asyncio.run(run())

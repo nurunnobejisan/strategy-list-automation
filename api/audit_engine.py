@@ -446,79 +446,19 @@ async def audit_listing(
         set_cached(cache_key, row)
         return row, False
 
-    issues = []
-    r = await _fetch_with_retry(client, preview_url, timeout=httpx.Timeout(3.5, connect=2.5))
-    if not r:
-        issues.append("Could not verify listing page (timeout/network error)")
-    elif r.status_code in (403, 429):
-        row = {
-            "site_name": dir_name, "site_url": dir_url, "preview_url": preview_url,
-            "signup_url": signup_url, "outreach_status": "Already Exist",
-            "outreach_notes": "Candidate URL found via search (blocked direct fetch — manual verify recommended).",
-            "am_review_status": "Pending", "source": source,
-        }
-        set_cached(cache_key, row)
-        return row, False
-    elif r.status_code in (404, 410) or SOFT_404_RE.search(r.text[:150000]):
-        row = {
-            "site_name": dir_name, "site_url": dir_url, "preview_url": preview_url,
-            "signup_url": signup_url, "outreach_status": "Exist with Error",
-            "outreach_notes": f"Broken/removed listing (HTTP {r.status_code} or soft-404).",
-            "am_review_status": "Needs Update", "source": source,
-        }
-        set_cached(cache_key, row)
-        return row, False
-    elif r.status_code >= 400:
-        issues.append(f"Preview URL returned HTTP {r.status_code}")
-    else:
-        page_text = r.text[:150000].lower()
-        biz_words = [w for w in strip_legal_suffixes(ground_truth["business_name"]).lower().split() if len(w) > 2]
-        gt_phone = normalize_phone(ground_truth.get("phone", ""))
-        phone_match = bool(gt_phone and gt_phone in re.sub(r"\D", "", page_text))
-        name_hits = sum(1 for w in biz_words[:4] if w in page_text)
-
-        if biz_words and name_hits == 0 and not phone_match:
-            row = {
-                "site_name": dir_name,
-                "site_url": dir_url,
-                "preview_url": "",
-                "signup_url": signup_url,
-                "outreach_status": opp_status,
-                "outreach_notes": f"Type: {dir_type}. No verified listing found (filtered unrelated result)."
-                + (f" Submit/Signup: {signup_url}" if signup_url else ""),
-                "am_review_status": "Not started",
-            }
-            set_cached(cache_key, row)
-            return row, False
-
-        if biz_words and name_hits < min(2, len(biz_words)):
-            issues.append("Partial business name match — verify listing title")
-        if ground_truth["domain"] and ground_truth["domain"] not in page_text:
-            issues.append(f"Official website ({ground_truth['domain']}) not linked/found")
-        if gt_phone and not phone_match:
-            issues.append(f"Phone ({ground_truth['phone']}) not found or mismatched")
-
-    if issues:
-        row = {
-            "site_name": dir_name,
-            "site_url": dir_url,
-            "preview_url": preview_url,
-            "signup_url": signup_url,
-            "outreach_status": "Exist with Error",
-            "outreach_notes": "; ".join(issues),
-            "am_review_status": "Needs Update",
-        }
-    else:
-        row = {
-            "site_name": dir_name,
-            "site_url": dir_url,
-            "preview_url": preview_url,
-            "signup_url": signup_url,
-            "outreach_status": "Already Exist",
-            "outreach_notes": "Verified active listing; NAP and website match ground truth.",
-            "am_review_status": "Approved",
-        }
-
+    from api.verifier import verify_listing_url
+    v = await verify_listing_url(preview_url, ground_truth, client)
+    row = {
+        "site_name": dir_name,
+        "site_url": dir_url,
+        "preview_url": preview_url if v["outreach_status"] != "Opportunity" else "",
+        "signup_url": signup_url,
+        "outreach_status": v["outreach_status"],
+        "outreach_notes": v["outreach_notes"],
+        "am_review_status": v["am_review_status"],
+        "verification_method": v["verification_method"],
+        "source": source,
+    }
     set_cached(cache_key, row)
     return row, False
 

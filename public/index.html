@@ -345,35 +345,72 @@
       }
     };
 
+    async function runStreamAudit(url, bizName, phone, forceRefresh) {
+      allRows = [];
+      let counts = { total: 0, already_exist: 0, exist_with_error: 0, opportunity: 0, cache_hits: 0 };
+      $('statsGrid').style.display = 'grid';
+      $('resultsCard').style.display = 'block';
+      renderTable();
+
+      const res = await fetch('/api/audit/stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          website_url: url,
+          business_name: bizName || null,
+          phone: phone || null,
+          force_refresh: forceRefresh
+        })
+      });
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split('\n');
+        buf = lines.pop() || '';
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          const ev = JSON.parse(line);
+          if (ev.type === 'ground_truth') {
+            const gt = ev.data;
+            $('bizName').value = gt.business_name || '';
+            $('bizPhone').value = gt.phone || '';
+            $('bizAddress').value = gt.address || gt.city || '';
+          } else if (ev.type === 'directory_result') {
+            const r = ev.row;
+            allRows.push(r);
+            counts.total++;
+            if (ev.source === 'cache') counts.cache_hits++;
+            if (r.outreach_status === 'Already Exist') counts.already_exist++;
+            else if (r.outreach_status === 'Exist with Error') counts.exist_with_error++;
+            else counts.opportunity++;
+
+            $('sTotal').textContent = counts.total;
+            $('sExist').textContent = counts.already_exist;
+            $('sError').textContent = counts.exist_with_error;
+            $('sOpp').textContent = counts.opportunity;
+            $('statusMsg').textContent = `Audited ${counts.total} • ${counts.cache_hits} Cache Hits • ${counts.already_exist} Already Exist • ${counts.exist_with_error} Errors • ${counts.opportunity} Opportunities`;
+            renderTable();
+          } else if (ev.type === 'complete') {
+            const s = ev.summary;
+            $('statusMsg').textContent = `Complete: ${s.total} audited in ${(s.elapsed_ms / 1000).toFixed(1)}s (${s.cache_hits} cache hits).`;
+          }
+        }
+      }
+    }
+
     $('auditBtn').onclick = async () => {
       const url = $('websiteUrl').value.trim();
       if (!url) return alert('Please enter a website URL.');
       setLoading($('auditBtn'), true);
-      $('statusMsg').textContent = 'Running 12x concurrent audit across 156 directories...';
+      $('statusMsg').textContent = 'Starting real-time streaming audit across 166 directories...';
       try {
-        const res = await fetch('/api/audit', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            website_url: url,
-            business_name: $('bizName').value.trim() || null,
-            phone: $('bizPhone').value.trim() || null,
-            force_refresh: $('forceRefresh').checked
-          })
-        });
-        const data = await res.json();
-        $('bizName').value = data.ground_truth.business_name || '';
-        $('bizPhone').value = data.ground_truth.phone || '';
-        $('bizAddress').value = data.ground_truth.address || data.ground_truth.city || '';
-        allRows = data.rows || [];
-        $('sTotal').textContent = data.summary.total;
-        $('sExist').textContent = data.summary.already_exist;
-        $('sError').textContent = data.summary.exist_with_error;
-        $('sOpp').textContent = data.summary.opportunity;
-        $('statsGrid').style.display = 'grid';
-        $('resultsCard').style.display = 'block';
-        $('statusMsg').textContent = `Audit complete for ${data.ground_truth.business_name}.`;
-        renderTable();
+        await runStreamAudit(url, $('bizName').value.trim(), $('bizPhone').value.trim(), $('forceRefresh').checked);
       } catch (e) {
         $('statusMsg').textContent = 'Audit failed. Please check the server logs.';
       } finally {
@@ -400,9 +437,9 @@
           <td><a href="${r.site_url}" target="_blank" rel="noopener">${r.site_url}</a></td>
           <td>${r.domain_authority || '—'}</td>
           <td>${r.preview_url ? `<a href="${r.preview_url}" target="_blank" rel="noopener">${r.preview_url}</a>` : '—'}</td>
-          <td>${r.am_review_status}</td>
-          <td><span class="badge ${badgeClass(r.outreach_status)}">${r.outreach_status}</span></td>
-          <td>${r.outreach_notes}</td>
+          <td contenteditable="true" onblur="allRows[${allRows.indexOf(r)}].am_review_status=this.innerText.trim()">${r.am_review_status}</td>
+          <td><span class="badge ${badgeClass(r.outreach_status)}" contenteditable="true" onblur="allRows[${allRows.indexOf(r)}].outreach_status=this.innerText.trim()">${r.outreach_status}</span></td>
+          <td contenteditable="true" onblur="allRows[${allRows.indexOf(r)}].outreach_notes=this.innerText.trim()">${r.outreach_notes}</td>
           <td>${r.signup_url ? `<a href="${r.signup_url}" target="_blank" rel="noopener" style="white-space:nowrap;">Submit →</a>` : '—'}</td>
         </tr>
       `).join('');

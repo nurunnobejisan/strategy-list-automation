@@ -6,7 +6,9 @@ import asyncio
 import os
 import time
 import httpx
+import json
 from fastapi import FastAPI
+from fastapi.responses import StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
@@ -121,3 +123,67 @@ async def run_audit(req: AuditRequest):
         "elapsed_seconds": round(time.monotonic() - start, 2),
     }
     return {"ground_truth": gt, "summary": summary, "rows": rows}
+
+
+@app.post("/api/audit/stream")
+async def stream_audit(req: AuditRequest):
+    """Stream ground_truth, directory_result, and complete NDJSON events."""
+    async def event_gen():
+        start = time.monotonic()
+        dirs = [d.model_dump() for d in req.directories] if req.directories else DEFAULT_DIRECTORIES
+        known = {normalize_domain(d["url"]) for d in dirs}
+
+        gt = await extract_ground_truth(req.website_url, known_domains=known)
+        if req.business_name:
+            gt["business_name"] = req.business_name.strip()
+        if req.phone:
+            gt["phone"] = req.phone.strip()
+
+        yield json.dumps({"type": "ground_truth", "data": gt}) + "\n"
+
+        sem = asyncio.Semaphore(10)
+        limits = httpx.Limits(max_connections=20, max_keepalive_connections=10)
+        counts = {"total": 0, "already_exist": 0, "exist_with_error": 0, "opportunity": 0, "cache_hits": 0, "timed_out_count": 0}
+
+        async with httpx.AsyncClient(headers=HEADERS, follow_redirects=True, timeout=TIMEOUT, limits=limits) as client:
+            async def run_one(d: dict):
+                async with sem:
+                    try:
+                        row, hit = await audit_listing(client, d, gt, force_refresh=req.force_refresh)
+                        return d, row, hit
+                    except Exception as exc:
+                        return d, {
+                            "site_name": d["name"], "site_url": d["url"], "preview_url": "",
+                            "signup_url": d.get("signup_url", ""), "outreach_status": "AM Approved",
+                            "outreach_notes": f"Skipped ({type(exc).__name__})", "am_review_status": "Not started",
+                        }, False
+
+            tasks = [asyncio.create_task(run_one(d)) for d in dirs]
+            deadline = start + GLOBAL_BUDGET
+            pending = set(tasks)
+            while pending:
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    for p in pending:
+                        p.cancel()
+                    counts["timed_out_count"] = len(pending)
+                    break
+                done, pending = await asyncio.wait(pending, timeout=min(rem, 1.5), return_when=asyncio.FIRST_COMPLETED)
+                for t in done:
+                    _, row, hit = t.result()
+                    counts["total"] += 1
+                    if hit:
+                        counts["cache_hits"] += 1
+                    st = row["outreach_status"]
+                    if st == "Already Exist":
+                        counts["already_exist"] += 1
+                    elif st == "Exist with Error":
+                        counts["exist_with_error"] += 1
+                    else:
+                        counts["opportunity"] += 1
+                    yield json.dumps({"type": "directory_result", "row": row, "source": "cache" if hit else row.get("source", "search")}) + "\n"
+
+        counts["elapsed_ms"] = int((time.monotonic() - start) * 1000)
+        yield json.dumps({"type": "complete", "summary": counts}) + "\n"
+
+    return StreamingResponse(event_gen(), media_type="application/x-ndjson")

@@ -1,19 +1,20 @@
-# Strategy List Automation — Directory & Citation Auditor
+# Strategy List Automation — Directory & Citation Auditor (v2.1)
 
-Automated web app that takes any business or hotel website URL, extracts its Ground Truth (Name, Phone, Domain), audits 29+ directories & travel/event sites, detects listing errors, and exports a Google Sheets-ready Strategy List.
+Automated web app that takes any business or hotel website URL, crawls its Ground Truth (Name, Phone, Email, Address, and outbound directory links), audits **166 directories & travel/event sites** in real time, and exports a Google Sheets / Excel-ready Strategy List.
 
 ## Features
-- **Ground Truth Extractor**: Auto-detects official business name, phone, and domain from any website URL.
-- **Directory Audit Engine**: Searches each directory (`Serper.dev` API if `SERPER_API_KEY` is set, or automatic DuckDuckGo fallback), verifies NAP & website URL on found listings, and flags `Already Exist`, `Exist with Error`, or `Opportunity`.
-- **Google Sheets Ready**: One-click **Copy for Google Sheets (TSV)** or **Export CSV** matching `Site Name`, `Site URL`, `Preview URL`, `Outreach Status`, `Outreach Notes`, and `AM Review Status`.
-- **Vercel & Local Ready**: FastAPI backend + static frontend.
+- **Multi-Signal Website Crawler**: Parses JSON-LD (`@graph`, `Hotel`, `LocalBusiness`, `Organization`), `sameAs`, `tel:`/`mailto:`, `<address>`, and `/contact`, `/contact-us`, `/about` pages in parallel.
+- **Real-Time Streaming Audit (`POST /api/audit/stream`)**: Streams `ground_truth`, `directory_result`, and `complete` NDJSON events live to the UI.
+- **High-Recall Directory Discovery**: Direct outbound link matching + query waterfall (`Serper.dev` primary, DuckDuckGo fallback) + candidate scoring + soft-404 & tracking-param cleaning.
+- **24h TTL Cache & Force Refresh**: In-memory + `/tmp` JSON cache with `Force Refresh` toggle.
+- **Google Sheets & Excel Ready**: Inline table editing + 1-click **Copy for Google Sheets (TSV)**, **Export CSV**, and **Export Excel (.xlsx)** matching `Site Name | Site URL | Domain Authority | Preview URL | AM Review Status | Outreach Status | Outreach Notes`.
 
 ## Run Locally
 ```bash
 pip install -r requirements.txt
 uvicorn api.index:app --reload
 ```
-Open `http://127.0.0.1:8000` (or serve `public/index.html` with Vercel CLI `vercel dev`).
-
-## Optional Environment Variables
-- `SERPER_API_KEY`: Google Search API key from serper.dev for faster, higher-accuracy directory discovery.
+Run tests:
+```bash
+PYTHONPATH=. python3 -m pytest -v
+```

@@ -96,3 +96,53 @@ def test_timeout_isolation_and_ttl_cache():
             assert row_slow["outreach_status"] == "Exist with Error"
 
     asyncio.run(run())
+
+
+def test_clean_preview_url_strips_tracking():
+    from api.audit_engine import clean_preview_url
+    raw = "https://www.yellowpages.com/mip/hotel-123?utm_source=google&fbclid=abc&id=9#:~:text=Hotel"
+    assert clean_preview_url(raw) == "https://www.yellowpages.com/mip/hotel-123?id=9"
+
+
+def test_soft_404_detection():
+    async def mock_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="<html><title>Page Not Found</title><body>Sorry, listing removed.</body></html>")
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(mock_handler)) as client:
+            gt = {
+                "business_name": "Test Hotel",
+                "domain": "testhotel.com",
+                "phone": "555-123-4567",
+                "outbound_matches": {"dead-dir.com": "https://dead-dir.com/test-hotel"},
+            }
+            d = {"name": "DeadDir", "url": "https://dead-dir.com/", "type": "Directory"}
+            row, _ = await audit_listing(client, d, gt, force_refresh=True)
+            assert row["outreach_status"] == "Exist with Error"
+            assert "soft-404" in row["outreach_notes"].lower()
+
+    asyncio.run(run())
+
+
+def test_streaming_endpoint_event_sequence(monkeypatch):
+    from fastapi.testclient import TestClient
+    import json
+    from api.index import app
+
+    async def fake_gt(url, known_domains=None):
+        return {"website_url": url, "domain": "demo.com", "business_name": "Demo Hotel", "phone": "", "address": "", "outbound_matches": {}}
+
+    async def fake_audit(client, d, gt, force_refresh=False):
+        return {"site_name": d["name"], "site_url": d["url"], "preview_url": "", "signup_url": "", "outreach_status": "AM Approved", "outreach_notes": "Test", "am_review_status": "Not started", "source": "search"}, False
+
+    monkeypatch.setattr("api.index.extract_ground_truth", fake_gt)
+    monkeypatch.setattr("api.index.audit_listing", fake_audit)
+
+    tc = TestClient(app)
+    res = tc.post("/api/audit/stream", json={"website_url": "https://demo.com", "directories": [{"name": "D1", "url": "https://d1.com"}]})
+    assert res.status_code == 200
+    events = [json.loads(line) for line in res.text.strip().splitlines() if line.strip()]
+    assert events[0]["type"] == "ground_truth"
+    assert events[1]["type"] == "directory_result"
+    assert events[-1]["type"] == "complete"
+    assert events[-1]["summary"]["total"] == 1

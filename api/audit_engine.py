@@ -7,7 +7,7 @@ import json
 import os
 import random
 import re
-from urllib.parse import urlparse, quote_plus, urljoin
+from urllib.parse import urlparse, quote_plus, urljoin, parse_qsl, urlencode, urlunparse
 import httpx
 from bs4 import BeautifulSoup
 
@@ -34,6 +34,20 @@ SCHEMA_TYPES = {
     "LocalBusiness", "Hotel", "LodgingBusiness", "Organization",
     "Restaurant", "EventVenue", "Motel", "Resort", "BedAndBreakfast",
 }
+
+
+SOFT_404_RE = re.compile(r"(?:page not found|listing removed|404 not found|no longer available)", re.IGNORECASE)
+
+
+def clean_preview_url(url: str) -> str:
+    """Strip utm_*, fbclid, gclid, and text-fragment highlights from Preview URLs."""
+    if not url:
+        return ""
+    p = urlparse(url.strip())
+    qs = [(k, v) for k, v in parse_qsl(p.query, keep_blank_values=True)
+          if not k.lower().startswith("utm_") and k.lower() not in ("fbclid", "gclid")]
+    frag = "" if p.fragment.startswith(":~:text=") else p.fragment
+    return urlunparse((p.scheme, p.netloc, p.path, p.params, urlencode(qs), frag))
 
 
 def normalize_domain(url: str) -> str:
@@ -349,9 +363,12 @@ async def audit_listing(
             return cached, True
 
     # Step 1: Direct Outbound Match from client website
+    source = "outbound_link"
     preview_url = ground_truth.get("outbound_matches", {}).get(dir_domain)
     if not preview_url:
+        source = "search"
         preview_url = await search_directory(client, dir_domain, ground_truth)
+    preview_url = clean_preview_url(preview_url or "")
 
     opp_status = "Paid listing" if "paid" in dir_type.lower() else "AM Approved"
 
@@ -374,13 +391,31 @@ async def audit_listing(
         return row, False
 
     issues = []
-    r = await _fetch_with_retry(client, preview_url)
+    r = await _fetch_with_retry(client, preview_url, timeout=httpx.Timeout(3.5, connect=2.5))
     if not r:
         issues.append("Could not verify listing page (timeout/network error)")
+    elif r.status_code in (403, 429):
+        row = {
+            "site_name": dir_name, "site_url": dir_url, "preview_url": preview_url,
+            "signup_url": signup_url, "outreach_status": "Already Exist",
+            "outreach_notes": "Candidate URL found via search (blocked direct fetch — manual verify recommended).",
+            "am_review_status": "Pending", "source": source,
+        }
+        set_cached(cache_key, row)
+        return row, False
+    elif r.status_code in (404, 410) or SOFT_404_RE.search(r.text[:150000]):
+        row = {
+            "site_name": dir_name, "site_url": dir_url, "preview_url": preview_url,
+            "signup_url": signup_url, "outreach_status": "Exist with Error",
+            "outreach_notes": f"Broken/removed listing (HTTP {r.status_code} or soft-404).",
+            "am_review_status": "Needs Update", "source": source,
+        }
+        set_cached(cache_key, row)
+        return row, False
     elif r.status_code >= 400:
         issues.append(f"Preview URL returned HTTP {r.status_code}")
     else:
-        page_text = r.text.lower()
+        page_text = r.text[:150000].lower()
         biz_words = [w for w in strip_legal_suffixes(ground_truth["business_name"]).lower().split() if len(w) > 2]
         gt_phone = normalize_phone(ground_truth.get("phone", ""))
         phone_match = bool(gt_phone and gt_phone in re.sub(r"\D", "", page_text))
@@ -424,7 +459,7 @@ async def audit_listing(
             "preview_url": preview_url,
             "signup_url": signup_url,
             "outreach_status": "Already Exist",
-            "outreach_notes": "Verified: Name, website, and contact details match.",
+            "outreach_notes": "Verified active listing; NAP and website match ground truth.",
             "am_review_status": "Approved",
         }
 

@@ -76,7 +76,15 @@ async def extract_ground_truth(website_url: str) -> dict:
     result = {
         "website_url": website_url,
         "domain": domain,
-        "business_name": domain.split(".")[0].replace("-", " ").title(),
+        "business_name": (
+            max(
+                [seg for seg in urlparse(website_url).path.split("/") if len(seg) > 8 and "-" in seg],
+                key=len,
+                default=domain.split(".")[0],
+            )
+            .replace("-", " ")
+            .title()
+        ),
         "phone": "",
         "email": "",
         "address": "",
@@ -192,6 +200,20 @@ async def search_directory(dir_domain: str, business_name: str, phone: str = "")
                 for a in soup.select("a.result__a"):
                     href = a.get("href", "")
                     if dir_domain in href.lower():
+                        return href
+    except Exception:
+        pass
+
+    # Bing fallback for datacenter IPs where DuckDuckGo rate-limits
+    try:
+        bing_url = f"https://www.bing.com/search?q={quote_plus(query)}"
+        async with httpx.AsyncClient(headers=HEADERS, follow_redirects=True, timeout=8.0) as client:
+            r = await client.get(bing_url)
+            if r.status_code == 200:
+                soup = BeautifulSoup(r.text, "html.parser")
+                for a in soup.select("li.b_algo h2 a"):
+                    href = a.get("href", "")
+                    if dir_domain in normalize_domain(href):
                         return href
     except Exception:
         pass

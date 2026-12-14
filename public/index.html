@@ -6,19 +6,20 @@
   <title>Strategy List Automation — Directory & Citation Auditor</title>
   <style>
     :root {
-      --bg-canvas: #09090b;
-      --bg-surface: #111114;
-      --bg-elevated: #18181b;
-      --border-subtle: #27272a;
-      --border-strong: #3f3f46;
-      --text-primary: #fafafa;
-      --text-secondary: #a1a1aa;
-      --text-muted: #71717a;
-      --accent-primary: #2563eb;
-      --accent-hover: #1d4ed8;
-      --status-success: #10b981;
-      --status-warning: #f59e0b;
-      --status-info: #0ea5e9;
+      --bg-canvas: #f5f6f8;
+      --bg-surface: #ffffff;
+      --bg-elevated: #f9fafb;
+      --border-subtle: #e4e7ec;
+      --border-strong: #d0d5dd;
+      --text-primary: #101828;
+      --text-secondary: #5d6b82;
+      --text-muted: #98a2b3;
+      --accent-primary: #a3d11b;
+      --accent-hover: #82ab12;
+      --on-primary: #1a2300;
+      --status-success: #16a34a;
+      --status-warning: #f5a524;
+      --status-info: #3b82f6;
     }
     * { box-sizing: border-box; }
     body {
@@ -98,8 +99,8 @@
       border-radius: 8px;
       border: 1px solid transparent;
       background: var(--accent-primary);
-      color: #fff;
-      font-weight: 500;
+      color: var(--on-primary);
+      font-weight: 600;
       font-size: 0.875rem;
       cursor: pointer;
       transition: background 0.15s ease, border-color 0.15s ease;
@@ -112,7 +113,7 @@
       border-color: var(--border-subtle);
       color: var(--text-primary);
     }
-    button.secondary:hover:not(:disabled) { border-color: var(--border-strong); background: #202024; }
+    button.secondary:hover:not(:disabled) { border-color: var(--border-strong); background: #f2f4f7; }
     .spinner {
       width: 15px;
       height: 15px;
@@ -170,8 +171,8 @@
     table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
     th, td { text-align: left; padding: 11px 10px; border-bottom: 1px solid var(--border-subtle); vertical-align: top; }
     th { color: var(--text-muted); font-weight: 500; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.04em; }
-    tr:hover td { background: rgba(255, 255, 255, 0.015); }
-    a { color: #60a5fa; text-decoration: none; word-break: break-all; }
+    tr:hover td { background: #f9fafb; }
+    a { color: #2563eb; text-decoration: none; word-break: break-all; }
     a:hover { text-decoration: underline; }
     .badge { display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 6px; font-size: 0.75rem; font-weight: 500; white-space: nowrap; }
     .b-exist { background: rgba(16, 185, 129, 0.14); color: var(--status-success); }

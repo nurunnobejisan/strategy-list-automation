@@ -223,10 +223,11 @@
             <tr>
               <th>Site Name</th>
               <th>Site URL</th>
+              <th>Domain Authority</th>
               <th>Preview URL</th>
+              <th>AM Review Status</th>
               <th>Outreach Status</th>
               <th>Outreach Notes</th>
-              <th>AM Review Status</th>
             </tr>
           </thead>
           <tbody id="resultsBody"></tbody>
@@ -317,10 +318,11 @@
         <tr>
           <td><strong>${r.site_name}</strong></td>
           <td><a href="${r.site_url}" target="_blank" rel="noopener">${r.site_url}</a></td>
+          <td>${r.domain_authority || '—'}</td>
           <td>${r.preview_url ? `<a href="${r.preview_url}" target="_blank" rel="noopener">${r.preview_url}</a>` : '—'}</td>
+          <td>${r.am_review_status}</td>
           <td><span class="badge ${badgeClass(r.outreach_status)}">${r.outreach_status}</span></td>
           <td>${r.outreach_notes}</td>
-          <td>${r.am_review_status}</td>
         </tr>
       `).join('');
     }
@@ -335,10 +337,10 @@
     });
 
     $('exportCsvBtn').onclick = () => {
-      const headers = ['Site Name', 'Site URL', 'Preview URL', 'Outreach Status', 'Outreach Notes', 'AM Review Status'];
+      const headers = ['Site Name', 'Site URL', 'Domain Authority', 'Preview URL', 'AM Review Status', 'Outreach Status', 'Outreach Notes'];
       const esc = (v) => `"${String(v || '').replace(/"/g, '""')}"`;
       const csv = [headers.join(','), ...allRows.map(r =>
-        [r.site_name, r.site_url, r.preview_url, r.outreach_status, r.outreach_notes, r.am_review_status].map(esc).join(',')
+        [r.site_name, r.site_url, r.domain_authority || '', r.preview_url, r.am_review_status, r.outreach_status, r.outreach_notes].map(esc).join(',')
       )].join('\n');
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
       const a = document.createElement('a');
@@ -348,9 +350,9 @@
     };
 
     $('copyTsvBtn').onclick = async () => {
-      const headers = ['Site Name', 'Site URL', 'Preview URL', 'Outreach Status', 'Outreach Notes', 'AM Review Status'];
+      const headers = ['Site Name', 'Site URL', 'Domain Authority', 'Preview URL', 'AM Review Status', 'Outreach Status', 'Outreach Notes'];
       const tsv = [headers.join('\t'), ...allRows.map(r =>
-        [r.site_name, r.site_url, r.preview_url, r.outreach_status, r.outreach_notes, r.am_review_status]
+        [r.site_name, r.site_url, r.domain_authority || '', r.preview_url, r.am_review_status, r.outreach_status, r.outreach_notes]
           .map(v => String(v || '').replace(/[\t\n\r]+/g, ' ')).join('\t')
       )].join('\n');
       await navigator.clipboard.writeText(tsv);

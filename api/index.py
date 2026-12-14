@@ -1,14 +1,25 @@
+from __future__ import annotations
+
 """FastAPI backend for Strategy List Creation & Directory Audit Automation."""
 
 import asyncio
+import os
+import time
+import httpx
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from api.directories import DEFAULT_DIRECTORIES
-from api.audit_engine import extract_ground_truth, audit_listing
+from api.audit_engine import (
+    HEADERS,
+    TIMEOUT,
+    audit_listing,
+    extract_ground_truth,
+    normalize_domain,
+)
 
-app = FastAPI(title="Strategy List Automation API", version="1.0.0")
+app = FastAPI(title="Strategy List Automation API", version="2.0.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -16,6 +27,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+GLOBAL_BUDGET = float(os.getenv("GLOBAL_AUDIT_BUDGET_SECONDS", "45.0"))
 
 
 class ExtractRequest(BaseModel):
@@ -33,6 +46,7 @@ class AuditRequest(BaseModel):
     website_url: str
     business_name: str | None = None
     phone: str | None = None
+    force_refresh: bool = False
     directories: list[DirectoryItem] | None = None
 
 
@@ -48,30 +62,62 @@ def get_directories():
 
 @app.post("/api/extract")
 async def extract(req: ExtractRequest):
-    return await extract_ground_truth(req.website_url)
+    known = {normalize_domain(d["url"]) for d in DEFAULT_DIRECTORIES}
+    return await extract_ground_truth(req.website_url, known_domains=known)
 
 
 @app.post("/api/audit")
 async def run_audit(req: AuditRequest):
-    gt = await extract_ground_truth(req.website_url)
+    start = time.monotonic()
+    dirs = [d.model_dump() for d in req.directories] if req.directories else DEFAULT_DIRECTORIES
+    known = {normalize_domain(d["url"]) for d in dirs}
+
+    gt = await extract_ground_truth(req.website_url, known_domains=known)
     if req.business_name:
         gt["business_name"] = req.business_name.strip()
     if req.phone:
         gt["phone"] = req.phone.strip()
 
-    dirs = [d.model_dump() for d in req.directories] if req.directories else DEFAULT_DIRECTORIES
-    sem = asyncio.Semaphore(12)
+    sem = asyncio.Semaphore(10)
+    limits = httpx.Limits(max_connections=20, max_keepalive_connections=10)
+    rows: list[dict] = []
+    cache_hits = 0
 
-    async def bounded_audit(d: dict):
-        async with sem:
-            return await audit_listing(d, gt)
+    async with httpx.AsyncClient(headers=HEADERS, follow_redirects=True, timeout=TIMEOUT, limits=limits) as client:
+        async def bounded_audit(d: dict):
+            async with sem:
+                try:
+                    return await audit_listing(client, d, gt, force_refresh=req.force_refresh)
+                except Exception as exc:
+                    return {
+                        "site_name": d["name"],
+                        "site_url": d["url"],
+                        "preview_url": "",
+                        "signup_url": d.get("signup_url", ""),
+                        "outreach_status": "AM Approved",
+                        "outreach_notes": f"Skipped due to error ({type(exc).__name__})",
+                        "am_review_status": "Not started",
+                    }, False
 
-    rows = await asyncio.gather(*(bounded_audit(d) for d in dirs))
+        tasks = [asyncio.create_task(bounded_audit(d)) for d in dirs]
+        remaining = max(5.0, GLOBAL_BUDGET - (time.monotonic() - start))
+        done, pending = await asyncio.wait(tasks, timeout=remaining)
+
+        for t in done:
+            row, hit = t.result()
+            rows.append(row)
+            if hit:
+                cache_hits += 1
+
+        for t in pending:
+            t.cancel()
 
     summary = {
         "total": len(rows),
         "already_exist": sum(1 for r in rows if r["outreach_status"] == "Already Exist"),
         "exist_with_error": sum(1 for r in rows if r["outreach_status"] == "Exist with Error"),
         "opportunity": sum(1 for r in rows if r["outreach_status"] in ("AM Approved", "Paid listing")),
+        "cache_hits": cache_hits,
+        "elapsed_seconds": round(time.monotonic() - start, 2),
     }
     return {"ground_truth": gt, "summary": summary, "rows": rows}

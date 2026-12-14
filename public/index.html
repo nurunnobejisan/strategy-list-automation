@@ -216,6 +216,10 @@
           <span>Run Full Audit</span>
         </button>
         <button id="copyNapBtn" class="secondary" title="Copy Name, Address, Phone, Website">Copy NAP</button>
+        <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.82rem;color:var(--text-secondary);cursor:pointer;">
+          <input id="forceRefresh" type="checkbox" style="width:16px;height:16px;accent-color:var(--accent-primary);" />
+          Force Refresh
+        </label>
       </div>
       <div class="grid-3">
         <input id="bizName" type="text" placeholder="Business Name (auto-detected)" aria-label="Business Name" />
@@ -353,7 +357,8 @@
           body: JSON.stringify({
             website_url: url,
             business_name: $('bizName').value.trim() || null,
-            phone: $('bizPhone').value.trim() || null
+            phone: $('bizPhone').value.trim() || null,
+            force_refresh: $('forceRefresh').checked
           })
         });
         const data = await res.json();

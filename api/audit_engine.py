@@ -238,8 +238,22 @@ async def audit_listing(directory: dict, ground_truth: dict) -> dict:
             else:
                 page_text = r.text.lower()
                 biz_words = [w for w in ground_truth["business_name"].lower().split() if len(w) > 2]
-                if biz_words and not any(w in page_text for w in biz_words[:2]):
-                    issues.append("Business name mismatch or missing on listing")
+                gt_phone = normalize_phone(ground_truth.get("phone", ""))
+                phone_match = bool(gt_phone and gt_phone in re.sub(r"\D", "", page_text))
+                name_hits = sum(1 for w in biz_words[:4] if w in page_text)
+                # Reject false-positive Preview URLs that don't actually match this business
+                if biz_words and name_hits == 0 and not phone_match:
+                    return {
+                        "site_name": dir_name,
+                        "site_url": dir_url,
+                        "preview_url": "",
+                        "signup_url": signup_url,
+                        "outreach_status": "Opportunity",
+                        "outreach_notes": f"Type: {dir_type}. No verified listing found (filtered unrelated result)." + (f" Submit/Signup: {signup_url}" if signup_url else ""),
+                        "am_review_status": "Not started",
+                    }
+                if biz_words and name_hits < min(2, len(biz_words)):
+                    issues.append("Partial business name match — verify listing title")
 
                 target_domain = ground_truth["domain"]
                 if target_domain and target_domain not in page_text:

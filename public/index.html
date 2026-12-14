@@ -183,6 +183,7 @@
       button, .tab, input[type="text"], input[type="url"] { min-height: 44px; }
     }
   </style>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 </head>
 <body>
   <div class="container">
@@ -245,7 +246,8 @@
         <input id="searchBox" type="text" placeholder="Filter by site or notes..." style="max-width:220px;min-height:34px;" aria-label="Filter results" />
         <div class="row">
           <button id="copyTsvBtn" class="secondary">Copy for Google Sheets</button>
-          <button id="exportCsvBtn">Export CSV</button>
+          <button id="exportCsvBtn" class="secondary">Export CSV</button>
+          <button id="exportXlsxBtn">Export Excel (.xlsx)</button>
         </div>
       </div>
       <div style="overflow-x:auto;">
@@ -441,6 +443,22 @@
       ].join('\n');
       await navigator.clipboard.writeText(nap);
       $('statusMsg').textContent = 'Copied Business Profile (NAP) to clipboard.';
+    };
+
+    $('exportXlsxBtn').onclick = () => {
+      if (typeof XLSX === 'undefined') return alert('Excel library still loading, please try again.');
+      const headers = ['Site Name', 'Site URL', 'Domain Authority', 'Preview URL', 'AM Review Status', 'Outreach Status', 'Outreach Notes'];
+      const data = [
+        headers,
+        ...allRows.map(r => [
+          r.site_name, r.site_url, r.domain_authority || '', r.preview_url,
+          r.am_review_status, r.outreach_status, r.outreach_notes
+        ])
+      ];
+      const ws = XLSX.utils.aoa_to_sheet(data);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Strategy List');
+      XLSX.writeFile(wb, 'strategy-list-audit.xlsx');
     };
   </script>
 </body>

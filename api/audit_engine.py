@@ -21,7 +21,7 @@ HEADERS = {
     "Accept-Language": "en-US,en;q=0.9",
 }
 
-TIMEOUT = httpx.Timeout(6.0, connect=4.0)
+TIMEOUT = httpx.Timeout(connect=4.0, read=7.0, write=4.0, pool=3.0)
 PHONE_RE = re.compile(r"(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}")
 EMAIL_RE = re.compile(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}")
 ADDRESS_RE = re.compile(
@@ -45,7 +45,7 @@ def clean_preview_url(url: str) -> str:
         return ""
     p = urlparse(url.strip())
     qs = [(k, v) for k, v in parse_qsl(p.query, keep_blank_values=True)
-          if not k.lower().startswith("utm_") and k.lower() not in ("fbclid", "gclid")]
+          if not k.lower().startswith("utm_") and k.lower() not in ("fbclid", "gclid", "mc_cid", "mc_eid", "ref", "igshid")]
     frag = "" if p.fragment.startswith(":~:text=") else p.fragment
     return urlunparse((p.scheme, p.netloc, p.path, p.params, urlencode(qs), frag))
 
@@ -75,7 +75,9 @@ async def _fetch_with_retry(client: httpx.AsyncClient, url: str, method: str = "
         try:
             resp = await client.request(method, url, **kwargs)
             if resp.status_code in (429, 500, 502, 503, 504) and attempt < 2:
-                await asyncio.sleep((0.4 * (2 ** attempt)) + random.uniform(0, 0.25))
+                ra = resp.headers.get("Retry-After")
+                delay = float(ra) if (ra and ra.isdigit() and float(ra) <= 3.0) else ((0.4 * (2 ** attempt)) + random.uniform(0, 0.25))
+                await asyncio.sleep(delay)
                 continue
             return resp
         except (httpx.TimeoutException, httpx.NetworkError):

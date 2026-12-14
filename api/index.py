@@ -72,6 +72,6 @@ async def run_audit(req: AuditRequest):
         "total": len(rows),
         "already_exist": sum(1 for r in rows if r["outreach_status"] == "Already Exist"),
         "exist_with_error": sum(1 for r in rows if r["outreach_status"] == "Exist with Error"),
-        "opportunity": sum(1 for r in rows if r["outreach_status"] == "Opportunity"),
+        "opportunity": sum(1 for r in rows if r["outreach_status"] in ("AM Approved", "Paid listing")),
     }
     return {"ground_truth": gt, "summary": summary, "rows": rows}

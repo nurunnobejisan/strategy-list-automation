@@ -224,7 +224,7 @@ async def audit_listing(directory: dict, ground_truth: dict) -> dict:
             "site_url": dir_url,
             "preview_url": "",
             "signup_url": signup_url,
-            "outreach_status": "Opportunity",
+            "outreach_status": "Paid listing" if "paid" in dir_type.lower() else "AM Approved",
             "outreach_notes": " ".join(note_parts),
             "am_review_status": "Pending",
         }
@@ -248,7 +248,7 @@ async def audit_listing(directory: dict, ground_truth: dict) -> dict:
                         "site_url": dir_url,
                         "preview_url": "",
                         "signup_url": signup_url,
-                        "outreach_status": "Opportunity",
+                        "outreach_status": "Paid listing" if "paid" in dir_type.lower() else "AM Approved",
                         "outreach_notes": f"Type: {dir_type}. No verified listing found (filtered unrelated result)." + (f" Submit/Signup: {signup_url}" if signup_url else ""),
                         "am_review_status": "Not started",
                     }

@@ -14,6 +14,7 @@ from pydantic import BaseModel
 
 from api.directories import DEFAULT_DIRECTORIES
 from api.diff_engine import compare_snapshots
+from api.priority_engine import compute_row_priority
 from api.audit_engine import (
     HEADERS,
     TIMEOUT,
@@ -53,6 +54,7 @@ class AuditRequest(BaseModel):
     force_refresh: bool = False
     offset: int = 0
     competitor_urls: list[str] = []
+    target_vertical: str = "auto"
     directories: list[DirectoryItem] | None = None
 
 
@@ -126,6 +128,8 @@ async def run_audit(req: AuditRequest):
         "cache_hits": cache_hits,
         "elapsed_seconds": round(time.monotonic() - start, 2),
     }
+    for r in rows:
+        r.update(compute_row_priority(r, gt, req.target_vertical))
     nap_score = compute_nap_consistency_score(gt, rows)
     return {"ground_truth": gt, "summary": summary, "nap_score": nap_score, "rows": rows}
 
@@ -182,6 +186,7 @@ async def stream_audit(req: AuditRequest):
                 done, pending = await asyncio.wait(pending, timeout=min(rem, 1.5), return_when=asyncio.FIRST_COMPLETED)
                 for t in done:
                     _, row, hit = t.result()
+                    row.update(compute_row_priority(row, gt, req.target_vertical))
                     streamed_rows.append(row)
                     counts["total"] += 1
                     if hit:

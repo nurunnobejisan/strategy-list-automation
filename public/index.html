@@ -225,6 +225,12 @@
           <input id="forceRefresh" type="checkbox" style="width:16px;height:16px;accent-color:var(--accent-primary);" />
           Force Refresh
         </label>
+        <select id="targetVertical" style="min-height:36px;padding:0 10px;border-radius:8px;border:1px solid var(--border-subtle);background:var(--bg-elevated);color:var(--text-primary);font-size:0.82rem;" aria-label="Business Vertical">
+          <option value="auto">Vertical: Auto-Detect</option>
+          <option value="hotels">Hotels &amp; Hospitality</option>
+          <option value="events">Events &amp; Catering</option>
+          <option value="local">Local Business</option>
+        </select>
       </div>
       <div class="grid-3">
         <input id="bizName" type="text" placeholder="Business Name (auto-detected)" aria-label="Business Name" />
@@ -289,6 +295,8 @@
           <button class="tab" data-filter="AM Approved">AM Approved</button>
           <button class="tab" data-filter="Paid listing">Paid listing</button>
           <button class="tab" data-filter="COMPETITOR_GAP">Competitor Gaps</button>
+          <button class="tab" data-filter="BUCKET:critical_nap_fix">Critical NAP Fixes</button>
+          <button class="tab" data-filter="BUCKET:quick_win_opportunity">Quick Wins</button>
         </div>
         <input id="searchBox" type="text" placeholder="Filter by site or notes..." style="max-width:220px;min-height:34px;" aria-label="Filter results" />
         <div class="row">
@@ -310,6 +318,7 @@
         <table>
           <thead>
             <tr>
+              <th>Priority</th>
               <th>Site Name</th>
               <th>Site URL</th>
               <th>Domain Authority</th>
@@ -412,7 +421,8 @@
           phone: phone || null,
           force_refresh: forceRefresh,
           offset: window._auditOffset || 0,
-          competitor_urls: compUrls
+          competitor_urls: compUrls,
+          target_vertical: $('targetVertical').value
         })
       });
 
@@ -493,12 +503,14 @@
     function renderTable() {
       const q = ($('searchBox')?.value || '').trim().toLowerCase();
       const filtered = allRows.filter(r => {
-        const matchTab = currentFilter === 'ALL' || (currentFilter === 'COMPETITOR_GAP' ? Boolean(r.competitor_gap) : r.outreach_status === currentFilter);
+        const matchTab = currentFilter === 'ALL' || (currentFilter === 'COMPETITOR_GAP' ? Boolean(r.competitor_gap) : currentFilter.startsWith('BUCKET:') ? r.action_bucket === currentFilter.slice(7) : r.outreach_status === currentFilter);
         const matchQ = !q || r.site_name.toLowerCase().includes(q) || (r.outreach_notes || '').toLowerCase().includes(q);
         return matchTab && matchQ;
       });
+      filtered.sort((a, b) => (b.priority_score || 0) - (a.priority_score || 0));
       $('resultsBody').innerHTML = filtered.map(r => `
         <tr>
+          <td title="${r.priority_reason || ''}"><span class="badge b-opp">${r.priority_score ?? 0} • ${(r.priority_tier || 'P4').split(' ')[0]}</span></td>
           <td><strong>${r.site_name}</strong></td>
           <td><a href="${r.site_url}" target="_blank" rel="noopener">${r.site_url}</a></td>
           <td>${r.domain_authority || '—'}</td>

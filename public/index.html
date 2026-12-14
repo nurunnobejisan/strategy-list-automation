@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Strategy List Automation — Directory & Citation Auditor</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --card: #121a2f;
+      --border: #233052;
+      --text: #e6ecff;
+      --muted: #93a4cc;
+      --accent: #4f8cff;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --blue: #38bdf8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .container { max-width: 1200px; margin: 0 auto; padding: 28px 20px 60px; }
+    h1 { margin: 0 0 6px; font-size: 1.75rem; }
+    .subtitle { color: var(--muted); margin: 0 0 24px; font-size: 0.95rem; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+    .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+    input[type="text"], input[type="url"] {
+      flex: 1;
+      min-width: 240px;
+      padding: 11px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #0c1324;
+      color: var(--text);
+      font-size: 0.95rem;
+    }
+    button {
+      padding: 11px 18px;
+      border-radius: 8px;
+      border: none;
+      background: var(--accent);
+      color: #fff;
+      font-weight: 600;
+      cursor: pointer;
+      font-size: 0.92rem;
+    }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    button.secondary { background: #1e2947; border: 1px solid var(--border); }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 20px; }
+    .stat { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+    .stat .label { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: .04em; }
+    .stat .val { font-size: 1.5rem; font-weight: 700; margin-top: 4px; }
+    .toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
+    .tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+    .tab { padding: 6px 12px; border-radius: 999px; background: #18223d; color: var(--muted); cursor: pointer; font-size: 0.85rem; border: 1px solid var(--border); }
+    .tab.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    th, td { text-align: left; padding: 11px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; font-size: 0.8rem; text-transform: uppercase; }
+    a { color: #7cb3ff; text-decoration: none; word-break: break-all; }
+    a:hover { text-decoration: underline; }
+    .badge { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 0.78rem; font-weight: 600; white-space: nowrap; }
+    .b-exist { background: rgba(34,197,94,.15); color: var(--green); }
+    .b-error { background: rgba(245,158,11,.15); color: var(--amber); }
+    .b-opp { background: rgba(56,189,248,.15); color: var(--blue); }
+    .status-msg { color: var(--muted); font-size: 0.9rem; margin-top: 10px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Strategy List Automation</h1>
+    <p class="subtitle">Paste any business or hotel website URL to audit directories, detect listing errors, and export a Google Sheets-ready Strategy List.</p>
+
+    <div class="card">
+      <div class="row">
+        <input id="websiteUrl" type="url" placeholder="https://www.hilton.com/en/hotels/..." />
+        <button id="extractBtn" class="secondary">Extract Info</button>
+        <button id="auditBtn">Run Full Audit</button>
+      </div>
+      <div class="row" style="margin-top: 12px;">
+        <input id="bizName" type="text" placeholder="Business Name (auto-detected)" />
+        <input id="bizPhone" type="text" placeholder="Phone Number (auto-detected)" />
+      </div>
+      <div id="statusMsg" class="status-msg"></div>
+    </div>
+
+    <div id="statsGrid" class="stats" style="display:none;">
+      <div class="stat"><div class="label">Total Checked</div><div id="sTotal" class="val">0</div></div>
+      <div class="stat"><div class="label">Already Exist</div><div id="sExist" class="val" style="color:var(--green)">0</div></div>
+      <div class="stat"><div class="label">Exist with Error</div><div id="sError" class="val" style="color:var(--amber)">0</div></div>
+      <div class="stat"><div class="label">Opportunities</div><div id="sOpp" class="val" style="color:var(--blue)">0</div></div>
+    </div>
+
+    <div id="resultsCard" class="card" style="display:none;">
+      <div class="toolbar">
+        <div class="tabs">
+          <span class="tab active" data-filter="ALL">All</span>
+          <span class="tab" data-filter="Already Exist">Already Exist</span>
+          <span class="tab" data-filter="Exist with Error">Exist with Error</span>
+          <span class="tab" data-filter="Opportunity">Opportunity</span>
+        </div>
+        <div class="row">
+          <button id="copyTsvBtn" class="secondary">Copy for Google Sheets</button>
+          <button id="exportCsvBtn">Export CSV</button>
+        </div>
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Site Name</th>
+              <th>Site URL</th>
+              <th>Preview URL</th>
+              <th>Outreach Status</th>
+              <th>Outreach Notes</th>
+              <th>AM Review Status</th>
+            </tr>
+          </thead>
+          <tbody id="resultsBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let allRows = [];
+    let currentFilter = 'ALL';
+
+    const $ = (id) => document.getElementById(id);
+
+    $('extractBtn').onclick = async () => {
+      const url = $('websiteUrl').value.trim();
+      if (!url) return alert('Please enter a website URL.');
+      $('statusMsg').textContent = 'Extracting business details...';
+      try {
+        const res = await fetch('/api/extract', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ website_url: url })
+        });
+        const data = await res.json();
+        $('bizName').value = data.business_name || '';
+        $('bizPhone').value = data.phone || '';
+        $('statusMsg').textContent = data.error
+          ? `Extracted with warning: ${data.error}`
+          : `Detected: ${data.business_name} (${data.domain})`;
+      } catch (e) {
+        $('statusMsg').textContent = 'Error extracting website info.';
+      }
+    };
+
+    $('auditBtn').onclick = async () => {
+      const url = $('websiteUrl').value.trim();
+      if (!url) return alert('Please enter a website URL.');
+      $('auditBtn').disabled = true;
+      $('statusMsg').textContent = 'Running directory audit across 29+ sites... This may take 15-30 seconds.';
+      try {
+        const res = await fetch('/api/audit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            website_url: url,
+            business_name: $('bizName').value.trim() || null,
+            phone: $('bizPhone').value.trim() || null
+          })
+        });
+        const data = await res.json();
+        $('bizName').value = data.ground_truth.business_name || '';
+        $('bizPhone').value = data.ground_truth.phone || '';
+        allRows = data.rows || [];
+        $('sTotal').textContent = data.summary.total;
+        $('sExist').textContent = data.summary.already_exist;
+        $('sError').textContent = data.summary.exist_with_error;
+        $('sOpp').textContent = data.summary.opportunity;
+        $('statsGrid').style.display = 'grid';
+        $('resultsCard').style.display = 'block';
+        $('statusMsg').textContent = `Audit complete for ${data.ground_truth.business_name}.`;
+        renderTable();
+      } catch (e) {
+        $('statusMsg').textContent = 'Audit failed. Please check the server logs.';
+      } finally {
+        $('auditBtn').disabled = false;
+      }
+    };
+
+    function badgeClass(status) {
+      if (status === 'Already Exist') return 'b-exist';
+      if (status === 'Exist with Error') return 'b-error';
+      return 'b-opp';
+    }
+
+    function renderTable() {
+      const filtered = currentFilter === 'ALL' ? allRows : allRows.filter(r => r.outreach_status === currentFilter);
+      $('resultsBody').innerHTML = filtered.map(r => `
+        <tr>
+          <td><strong>${r.site_name}</strong></td>
+          <td><a href="${r.site_url}" target="_blank">${r.site_url}</a></td>
+          <td>${r.preview_url ? `<a href="${r.preview_url}" target="_blank">${r.preview_url}</a>` : '—'}</td>
+          <td><span class="badge ${badgeClass(r.outreach_status)}">${r.outreach_status}</span></td>
+          <td>${r.outreach_notes}</td>
+          <td>${r.am_review_status}</td>
+        </tr>
+      `).join('');
+    }
+
+    document.querySelectorAll('.tab').forEach(tab => {
+      tab.onclick = () => {
+        document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+        tab.classList.add('active');
+        currentFilter = tab.dataset.filter;
+        renderTable();
+      };
+    });
+
+    $('exportCsvBtn').onclick = () => {
+      const headers = ['Site Name', 'Site URL', 'Preview URL', 'Outreach Status', 'Outreach Notes', 'AM Review Status'];
+      const esc = (v) => `"${String(v || '').replace(/"/g, '""')}"`;
+      const csv = [headers.join(','), ...allRows.map(r =>
+        [r.site_name, r.site_url, r.preview_url, r.outreach_status, r.outreach_notes, r.am_review_status].map(esc).join(',')
+      )].join('\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'strategy-list-audit.csv';
+      a.click();
+    };
+
+    $('copyTsvBtn').onclick = async () => {
+      const headers = ['Site Name', 'Site URL', 'Preview URL', 'Outreach Status', 'Outreach Notes', 'AM Review Status'];
+      const tsv = [headers.join('\t'), ...allRows.map(r =>
+        [r.site_name, r.site_url, r.preview_url, r.outreach_status, r.outreach_notes, r.am_review_status]
+          .map(v => String(v || '').replace(/[\t\n\r]+/g, ' ')).join('\t')
+      )].join('\n');
+      await navigator.clipboard.writeText(tsv);
+      $('statusMsg').textContent = 'Copied TSV to clipboard — paste directly into Google Sheets!';
+    };
+  </script>
+</body>
+</html>

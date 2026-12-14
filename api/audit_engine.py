@@ -264,6 +264,31 @@ async def extract_ground_truth(website_url: str, known_domains: set[str] | None 
             if sr and sr.status_code == 200:
                 _absorb_page(BeautifulSoup(sr.text, "html.parser"))
 
+        # Serper Google Search fallback for address if still empty (works globally)
+        serper_key = os.getenv("SERPER_API_KEY", "").strip()
+        if not result["address"] and serper_key and result["business_name"]:
+            sr_addr = await _fetch_with_retry(
+                client,
+                "https://google.serper.dev/search",
+                method="POST",
+                headers={"X-API-KEY": serper_key, "Content-Type": "application/json"},
+                json={"q": f'"{result["business_name"]}" {result["domain"]} address', "num": 2},
+            )
+            if sr_addr and sr_addr.status_code == 200:
+                data = sr_addr.json()
+                kg = data.get("knowledgeGraph", {})
+                if kg.get("address"):
+                    result["address"] = kg["address"]
+                elif data.get("places"):
+                    result["address"] = data["places"][0].get("address", "")
+                else:
+                    for item in data.get("organic", [])[:2]:
+                        snip = item.get("snippet", "")
+                        m = ADDRESS_RE.search(snip)
+                        if m:
+                            result["address"] = m.group(0).strip()
+                            break
+
     return result
 
 

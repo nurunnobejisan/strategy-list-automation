@@ -439,6 +439,7 @@ async def audit_listing(
         row = {
             "site_name": dir_name,
             "site_url": dir_url,
+            "domain_authority": directory.get("domain_authority", ""),
             "preview_url": "",
             "signup_url": signup_url,
             "outreach_status": opp_status,
@@ -453,6 +454,7 @@ async def audit_listing(
     row = {
         "site_name": dir_name,
         "site_url": dir_url,
+        "domain_authority": directory.get("domain_authority", ""),
         "preview_url": preview_url if v["outreach_status"] != "Opportunity" else "",
         "signup_url": signup_url,
         "outreach_status": v["outreach_status"],

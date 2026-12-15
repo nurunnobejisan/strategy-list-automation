@@ -101,6 +101,7 @@ async def run_audit(req: AuditRequest):
                     return {
                         "site_name": d["name"],
                         "site_url": d["url"],
+                        "domain_authority": d.get("domain_authority", ""),
                         "preview_url": "",
                         "signup_url": d.get("signup_url", ""),
                         "outreach_status": "AM Approved",
@@ -169,7 +170,7 @@ async def stream_audit(req: AuditRequest):
                         return d, row, hit
                     except Exception as exc:
                         return d, {
-                            "site_name": d["name"], "site_url": d["url"], "preview_url": "",
+                            "site_name": d["name"], "site_url": d["url"], "domain_authority": d.get("domain_authority", ""), "preview_url": "",
                             "signup_url": d.get("signup_url", ""), "outreach_status": "AM Approved",
                             "outreach_notes": f"Skipped ({type(exc).__name__})", "am_review_status": "Not started",
                         }, False

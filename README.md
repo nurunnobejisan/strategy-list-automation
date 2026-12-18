@@ -18,3 +18,21 @@ Run tests:
 ```bash
 PYTHONPATH=. python3 -m pytest -v
 ```
+
+## Configuration
+
+All four variables are optional. The app starts and audits correctly with none of them set — the differences are search recall and timing.
+
+```bash
+cp .env.example .env   # gitignored; or export the variables directly
+```
+
+| Variable | Used by | Default | Effect when unset |
+| --- | --- | --- | --- |
+| `SERPER_API_KEY` | `api/audit_engine.py` (address lookup + primary search) | empty | Queries fall back to DuckDuckGo HTML — slower, lower recall on obscure directories |
+| `CACHE_TTL_SECONDS` | `api/cache.py` | `86400` (24h) | — |
+| `GLOBAL_AUDIT_BUDGET_SECONDS` | `api/index.py` | `45` | — |
+| `BROWSER_RENDER_ENDPOINT` | `api/verifier.py` (tier-2 WAF/empty-page fallback) | empty | Falls back to `https://r.jina.ai/<preview_url>` |
+
+The **Force Refresh** toggle in the UI bypasses the cache regardless of `CACHE_TTL_SECONDS`. On Vercel, keep `GLOBAL_AUDIT_BUDGET_SECONDS` under the function timeout.
+

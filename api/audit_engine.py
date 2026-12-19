@@ -21,7 +21,7 @@ HEADERS = {
     "Accept-Language": "en-US,en;q=0.9",
 }
 
-TIMEOUT = httpx.Timeout(connect=4.0, read=7.0, write=4.0, pool=3.0)
+TIMEOUT = httpx.Timeout(connect=3.0, read=4.5, write=3.0, pool=3.0)
 PHONE_RE = re.compile(r"(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}")
 EMAIL_RE = re.compile(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}")
 ADDRESS_RE = re.compile(
@@ -356,7 +356,7 @@ def _score_candidate(url: str, title: str, snippet: str, dir_domain: str, ground
     return score
 
 
-_DDG_SEM = asyncio.Semaphore(2)
+_DDG_SEM = asyncio.Semaphore(6)
 
 
 async def _run_search_query(client: httpx.AsyncClient, query: str) -> list[dict]:

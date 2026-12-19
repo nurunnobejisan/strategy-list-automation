@@ -399,7 +399,17 @@ async def _run_search_query(client: httpx.AsyncClient, query: str) -> list[dict]
         bresults = []
         for li in bsoup.select("li.b_algo h2 a")[:5]:
             href = li.get("href", "")
-            if href and href.startswith("http"):
+            if "bing.com/ck/a" in href:
+                from urllib.parse import parse_qs
+                import base64
+                u_param = parse_qs(urlparse(href).query).get("u", [""])[0]
+                if u_param.startswith("a1") and len(u_param) > 2:
+                    b64 = u_param[2:] + "=" * (-len(u_param[2:]) % 4)
+                    try:
+                        href = base64.urlsafe_b64decode(b64).decode("utf-8", errors="ignore")
+                    except Exception:
+                        pass
+            if href and href.startswith("http") and "bing.com/ck/a" not in href:
                 bresults.append({"url": href, "title": li.get_text(" ", strip=True), "snippet": ""})
         return bresults
     return []

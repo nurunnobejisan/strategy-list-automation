@@ -390,6 +390,10 @@ async def _run_search_query(client: httpx.AsyncClient, query: str) -> list[dict]
         if results:
             return results
 
+    site_dom = ""
+    if "site:" in query:
+        site_dom = query.split("site:", 1)[1].split()[0].strip().lower().lstrip("www.")
+
     # Bing HTML fallback when DuckDuckGo rate-limits datacenter IPs
     bing_url = f"https://www.bing.com/search?q={quote_plus(query)}"
     async with _DDG_SEM:
@@ -410,7 +414,8 @@ async def _run_search_query(client: httpx.AsyncClient, query: str) -> list[dict]
                     except Exception:
                         pass
             if href and href.startswith("http") and "bing.com/ck/a" not in href:
-                bresults.append({"url": href, "title": li.get_text(" ", strip=True), "snippet": ""})
+                if not site_dom or site_dom in href.lower():
+                    bresults.append({"url": href, "title": li.get_text(" ", strip=True), "snippet": ""})
         if bresults:
             return bresults
 

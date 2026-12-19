@@ -387,7 +387,21 @@ async def _run_search_query(client: httpx.AsyncClient, query: str) -> list[dict]
             href = a.get("href", "")
             if href:
                 results.append({"url": href, "title": a.get_text(" ", strip=True), "snippet": ""})
-        return results
+        if results:
+            return results
+
+    # Bing HTML fallback when DuckDuckGo rate-limits datacenter IPs
+    bing_url = f"https://www.bing.com/search?q={quote_plus(query)}"
+    async with _DDG_SEM:
+        rb = await _fetch_with_retry(client, bing_url)
+    if rb and rb.status_code == 200:
+        bsoup = BeautifulSoup(rb.text, "html.parser")
+        bresults = []
+        for li in bsoup.select("li.b_algo h2 a")[:5]:
+            href = li.get("href", "")
+            if href and href.startswith("http"):
+                bresults.append({"url": href, "title": li.get_text(" ", strip=True), "snippet": ""})
+        return bresults
     return []
 
 

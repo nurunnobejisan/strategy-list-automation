@@ -348,6 +348,9 @@ def _score_candidate(url: str, title: str, snippet: str, dir_domain: str, ground
     return score
 
 
+_DDG_SEM = asyncio.Semaphore(2)
+
+
 async def _run_search_query(client: httpx.AsyncClient, query: str) -> list[dict]:
     """Run Serper.dev (primary) or DuckDuckGo HTML (fallback) and return top 5 candidates."""
     serper_key = os.getenv("SERPER_API_KEY", "").strip()
@@ -367,7 +370,8 @@ async def _run_search_query(client: httpx.AsyncClient, query: str) -> list[dict]
             ]
 
     ddg_url = f"https://html.duckduckgo.com/html/?q={quote_plus(query)}"
-    r = await _fetch_with_retry(client, ddg_url)
+    async with _DDG_SEM:
+        r = await _fetch_with_retry(client, ddg_url)
     if r and r.status_code == 200:
         soup = BeautifulSoup(r.text, "html.parser")
         results = []

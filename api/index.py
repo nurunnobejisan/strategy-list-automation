@@ -142,8 +142,9 @@ async def stream_audit(req: AuditRequest):
     async def event_gen():
         start = time.monotonic()
         all_dirs = [d.model_dump() for d in req.directories] if req.directories else DEFAULT_DIRECTORIES
-        dirs = all_dirs[req.offset:]
-        known = {normalize_domain(d["url"]) for d in dirs}
+        batch_size = int(os.getenv("AUDIT_BATCH_SIZE", "25"))
+        dirs = all_dirs[req.offset : req.offset + batch_size]
+        known = {normalize_domain(d["url"]) for d in all_dirs}
 
         gt = await extract_ground_truth(req.website_url, known_domains=known)
         if req.business_name:
@@ -212,7 +213,8 @@ async def stream_audit(req: AuditRequest):
                     yield json.dumps({"type": "directory_result", "row": row, "source": "cache" if hit else row.get("source", "search")}) + "\n"
 
         counts["elapsed_ms"] = int((time.monotonic() - start) * 1000)
-        counts["remaining_offset"] = (req.offset + counts["total"]) if counts["timed_out_count"] > 0 else None
+        next_offset = req.offset + len(dirs)
+        counts["remaining_offset"] = next_offset if next_offset < len(all_dirs) else None
         nap_score = compute_nap_consistency_score(gt, streamed_rows)
         yield json.dumps({"type": "complete", "summary": counts, "nap_score": nap_score}) + "\n"
 

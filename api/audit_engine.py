@@ -411,7 +411,29 @@ async def _run_search_query(client: httpx.AsyncClient, query: str) -> list[dict]
                         pass
             if href and href.startswith("http") and "bing.com/ck/a" not in href:
                 bresults.append({"url": href, "title": li.get_text(" ", strip=True), "snippet": ""})
-        return bresults
+        if bresults:
+            return bresults
+
+    # Yahoo Search fallback when DuckDuckGo & Bing rate-limit
+    yahoo_url = f"https://search.yahoo.com/search?p={quote_plus(query)}"
+    async with _DDG_SEM:
+        ry = await _fetch_with_retry(client, yahoo_url)
+    if ry and ry.status_code == 200:
+        from urllib.parse import unquote
+        ysoup = BeautifulSoup(ry.text, "html.parser")
+        yresults = []
+        for a in ysoup.select("a[href]")[:40]:
+            href = a.get("href", "")
+            if "/RU=" in href:
+                try:
+                    href = unquote(href.split("/RU=", 1)[1].split("/RK=", 1)[0])
+                except Exception:
+                    pass
+            if href.startswith("http") and "yahoo.com" not in href and "bing.com" not in href:
+                yresults.append({"url": href, "title": a.get_text(" ", strip=True), "snippet": ""})
+                if len(yresults) >= 5:
+                    break
+        return yresults
     return []
 
 

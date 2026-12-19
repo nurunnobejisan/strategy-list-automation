@@ -169,15 +169,14 @@ async def extract_ground_truth(website_url: str, known_domains: set[str] | None 
 
     domain = normalize_domain(website_url)
     known_domains = known_domains or set()
-    slug_name = (
-        max(
-            [seg for seg in urlparse(website_url).path.split("/") if len(seg) > 8 and "-" in seg],
-            key=len,
-            default=domain.split(".")[0],
-        )
-        .replace("-", " ")
-        .title()
+    raw_slug = max(
+        [seg for seg in urlparse(website_url).path.split("/") if len(seg) > 8 and "-" in seg],
+        key=len,
+        default=domain.split(".")[0],
     )
+    # Strip leading hotel/property codes like "bnaglpy-" from Hilton/Marriott URLs
+    clean_slug = re.sub(r"^[a-z]{5,8}-(?=[a-z]+-)", "", raw_slug.lower())
+    slug_name = clean_slug.replace("-", " ").title()
     result = {
         "website_url": website_url,
         "domain": domain,
@@ -201,10 +200,19 @@ async def extract_ground_truth(website_url: str, known_domains: set[str] | None 
             jina_resp = await _fetch_with_retry(client, f"https://r.jina.ai/{website_url}", timeout=httpx.Timeout(6.0, connect=3.0))
             if jina_resp and jina_resp.status_code == 200 and len(jina_resp.text) > 100:
                 jtext = jina_resp.text
+                title_m = re.search(r"^Title:\s*(.+)$", jtext, re.MULTILINE)
+                if title_m:
+                    raw_t = title_m.group(1).strip().split(" | ")[0].split(" - ")[0].strip()
+                    if raw_t and len(raw_t) > 3:
+                        result["business_name"] = raw_t
                 if not result["phone"]:
-                    p = PHONE_RE.findall(jtext)
-                    if p:
-                        result["phone"] = p[0].strip()
+                    # Filter out decimal numbers like 102017.1797
+                    valid_phones = [
+                        ph.strip() for ph in PHONE_RE.findall(jtext)
+                        if "." not in ph or re.search(r"\d{3}\.\d{3}\.\d{4}", ph)
+                    ]
+                    if valid_phones:
+                        result["phone"] = valid_phones[0]
                 if not result["email"]:
                     em = [e for e in EMAIL_RE.findall(jtext) if not e.endswith((".png", ".jpg", ".svg"))]
                     if em:

@@ -420,70 +420,82 @@
       renderTable();
 
       const compUrls = [$('comp1').value.trim(), $('comp2').value.trim()].filter(Boolean);
-      const res = await fetch('/api/audit/stream', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          website_url: url,
-          business_name: bizName || null,
-          phone: phone || null,
-          force_refresh: forceRefresh,
-          offset: window._auditOffset || 0,
-          competitor_urls: compUrls,
-          target_vertical: $('targetVertical').value
-        })
-      });
+      let nextOffset = window._auditOffset || 0;
+      let totalElapsedMs = 0;
 
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buf = '';
+      while (nextOffset !== null) {
+        const res = await fetch('/api/audit/stream', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            website_url: url,
+            business_name: bizName || null,
+            phone: phone || null,
+            force_refresh: forceRefresh,
+            offset: nextOffset,
+            competitor_urls: compUrls,
+            target_vertical: $('targetVertical').value
+          })
+        });
 
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        const lines = buf.split('\n');
-        buf = lines.pop() || '';
-        for (const line of lines) {
-          if (!line.trim()) continue;
-          const ev = JSON.parse(line);
-          if (ev.type === 'ground_truth') {
-            const gt = ev.data;
-            $('bizName').value = gt.business_name || '';
-            $('bizPhone').value = gt.phone || '';
-            $('bizAddress').value = gt.address || gt.city || '';
-            $('kitBody').innerHTML = `
-              <div><strong>Name:</strong> ${gt.business_name || '—'} | <strong>Phone:</strong> ${gt.phone || '—'}</div>
-              <div><strong>Address:</strong> ${gt.address || gt.city || '—'} | <strong>Email:</strong> ${gt.email || '—'}</div>
-              <div><strong>150-char Summary:</strong> ${(gt.description || '').slice(0, 150) || '—'}</div>
-            `;
-          } else if (ev.type === 'directory_result') {
-            const r = ev.row;
-            allRows.push(r);
-            counts.total++;
-            if (ev.source === 'cache') counts.cache_hits++;
-            if (r.outreach_status === 'Already Exist') counts.already_exist++;
-            else if (r.outreach_status === 'Exist with Error') counts.exist_with_error++;
-            else counts.opportunity++;
+        nextOffset = null;
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buf = '';
 
-            $('sTotal').textContent = counts.total;
-            $('sExist').textContent = counts.already_exist;
-            $('sError').textContent = counts.exist_with_error;
-            $('sOpp').textContent = counts.opportunity;
-            $('progressFill').style.width = Math.min(100, Math.round((counts.total / 166) * 100)) + '%';
-            $('statusMsg').textContent = `Audited ${counts.total} • ${counts.cache_hits} Cache Hits • ${counts.already_exist} Already Exist • ${counts.exist_with_error} Errors • ${counts.opportunity} Opportunities`;
-            renderTable();
-          } else if (ev.type === 'complete') {
-            const s = ev.summary;
-            if (ev.nap_score) {
-              const ns = ev.nap_score;
-              $('napCard').style.display = 'block';
-              $('napScoreVal').textContent = ns.score !== null ? `${ns.score}/100 (Grade ${ns.grade})` : 'N/A';
-              const fa = ns.field_accuracy || {};
-              $('napBreakdown').innerHTML = `<span>Domain: <strong>${fa.domain_pct ?? 0}%</strong></span><span>Name: <strong>${fa.name_pct ?? 0}%</strong></span><span>Phone: <strong>${fa.phone_pct ?? 0}%</strong></span><span>Address: <strong>${fa.address_pct ?? 0}%</strong></span>`;
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          const lines = buf.split('\n');
+          buf = lines.pop() || '';
+          for (const line of lines) {
+            if (!line.trim()) continue;
+            const ev = JSON.parse(line);
+            if (ev.type === 'ground_truth') {
+              const gt = ev.data;
+              $('bizName').value = gt.business_name || '';
+              $('bizPhone').value = gt.phone || '';
+              $('bizAddress').value = gt.address || gt.city || '';
+              $('kitBody').innerHTML = `
+                <div><strong>Name:</strong> ${gt.business_name || '—'} | <strong>Phone:</strong> ${gt.phone || '—'}</div>
+                <div><strong>Address:</strong> ${gt.address || gt.city || '—'} | <strong>Email:</strong> ${gt.email || '—'}</div>
+                <div><strong>150-char Summary:</strong> ${(gt.description || '').slice(0, 150) || '—'}</div>
+              `;
+            } else if (ev.type === 'directory_result') {
+              const r = ev.row;
+              allRows.push(r);
+              counts.total++;
+              if (ev.source === 'cache') counts.cache_hits++;
+              if (r.outreach_status === 'Already Exist') counts.already_exist++;
+              else if (r.outreach_status === 'Exist with Error') counts.exist_with_error++;
+              else counts.opportunity++;
+
+              $('sTotal').textContent = counts.total;
+              $('sExist').textContent = counts.already_exist;
+              $('sError').textContent = counts.exist_with_error;
+              $('sOpp').textContent = counts.opportunity;
+              $('progressFill').style.width = Math.min(100, Math.round((counts.total / 166) * 100)) + '%';
+              $('statusMsg').textContent = `Audited ${counts.total} • ${counts.cache_hits} Cache Hits • ${counts.already_exist} Already Exist • ${counts.exist_with_error} Errors • ${counts.opportunity} Opportunities`;
+              renderTable();
+            } else if (ev.type === 'complete') {
+              const s = ev.summary;
+              totalElapsedMs += (s.elapsed_ms || 0);
+              if (s.remaining_offset !== null && s.remaining_offset !== undefined) {
+                nextOffset = s.remaining_offset;
+                $('statusMsg').textContent = `Audited ${counts.total} / 166 — fetching next batch...`;
+              } else {
+                if (ev.nap_score) {
+                  const ns = ev.nap_score;
+                  $('napCard').style.display = 'block';
+                  $('napScoreVal').textContent = ns.score !== null ? `${ns.score}/100 (Grade ${ns.grade})` : 'N/A';
+                  const fa = ns.field_accuracy || {};
+                  $('napBreakdown').innerHTML = `<span>Domain: <strong>${fa.domain_pct ?? 0}%</strong></span><span>Name: <strong>${fa.name_pct ?? 0}%</strong></span><span>Phone: <strong>${fa.phone_pct ?? 0}%</strong></span><span>Address: <strong>${fa.address_pct ?? 0}%</strong></span>`;
+                }
+                saveSnapshot({ website_url: $('websiteUrl').value.trim(), domain: $('websiteUrl').value.trim(), business_name: $('bizName').value.trim() }, allRows, ev.nap_score);
+                $('statusMsg').textContent = `Complete: ${counts.total} audited in ${(totalElapsedMs / 1000).toFixed(1)}s (${counts.cache_hits} cache hits).`;
+              }
             }
-            saveSnapshot({ website_url: $('websiteUrl').value.trim(), domain: $('websiteUrl').value.trim(), business_name: $('bizName').value.trim() }, allRows, ev.nap_score);
-            $('statusMsg').textContent = `Complete: ${s.total} audited in ${(s.elapsed_ms / 1000).toFixed(1)}s (${s.cache_hits} cache hits).`;
           }
         }
       }

@@ -203,7 +203,7 @@ async def extract_ground_truth(website_url: str, known_domains: set[str] | None 
                 title_m = re.search(r"^Title:\s*(.+)$", jtext, re.MULTILINE)
                 if title_m:
                     raw_t = title_m.group(1).strip().split(" | ")[0].split(" - ")[0].strip()
-                    if raw_t and len(raw_t) > 3:
+                    if raw_t and len(raw_t) > 3 and "://" not in raw_t and not raw_t.lower().startswith("www."):
                         result["business_name"] = raw_t
                 if not result["phone"]:
                     # Filter out decimal numbers like 102017.1797
@@ -356,7 +356,17 @@ def _score_candidate(url: str, title: str, snippet: str, dir_domain: str, ground
     return score
 
 
-_DDG_SEM = asyncio.Semaphore(6)
+_SEARCH_SEMS: dict[int, asyncio.Semaphore] = {}
+
+
+def _get_search_sem() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    lid = id(loop)
+    sem = _SEARCH_SEMS.get(lid)
+    if sem is None:
+        sem = asyncio.Semaphore(6)
+        _SEARCH_SEMS[lid] = sem
+    return sem
 
 
 async def _run_search_query(client: httpx.AsyncClient, query: str) -> list[dict]:
@@ -377,26 +387,42 @@ async def _run_search_query(client: httpx.AsyncClient, query: str) -> list[dict]
                 if i.get("link")
             ]
 
-    ddg_url = f"https://html.duckduckgo.com/html/?q={quote_plus(query)}"
-    async with _DDG_SEM:
-        r = await _fetch_with_retry(client, ddg_url)
-    if r and r.status_code == 200:
-        soup = BeautifulSoup(r.text, "html.parser")
-        results = []
-        for a in soup.select("a.result__a")[:5]:
-            href = a.get("href", "")
-            if href:
-                results.append({"url": href, "title": a.get_text(" ", strip=True), "snippet": ""})
-        if results:
-            return results
-
     site_dom = ""
     if "site:" in query:
         site_dom = query.split("site:", 1)[1].split()[0].strip().lower().lstrip("www.")
 
-    # Bing HTML fallback when DuckDuckGo rate-limits datacenter IPs
+    # Yahoo Search (primary free engine — reliably returns 200 OK with organic results)
+    yahoo_url = f"https://search.yahoo.com/search?p={quote_plus(query)}"
+    async with _get_search_sem():
+        ry = await _fetch_with_retry(client, yahoo_url)
+    if ry and ry.status_code == 200:
+        from urllib.parse import unquote
+        ysoup = BeautifulSoup(ry.text, "html.parser")
+        yresults = []
+        seen_y = set()
+        for a in ysoup.select("a[href]"):
+            href = a.get("href", "")
+            if "/RU=" in href:
+                try:
+                    href = unquote(href.split("/RU=", 1)[1].split("/RK=", 1)[0])
+                except Exception:
+                    pass
+            if not href.startswith("http") or "yahoo.com" in href.lower() or "bing.com" in href.lower():
+                continue
+            if site_dom and site_dom not in href.lower():
+                continue
+            if href in seen_y:
+                continue
+            seen_y.add(href)
+            yresults.append({"url": href, "title": a.get_text(" ", strip=True), "snippet": ""})
+            if len(yresults) >= 5:
+                break
+        if yresults:
+            return yresults
+
+    # Bing HTML fallback (with ck/a base64 decode & site_dom filter)
     bing_url = f"https://www.bing.com/search?q={quote_plus(query)}"
-    async with _DDG_SEM:
+    async with _get_search_sem():
         rb = await _fetch_with_retry(client, bing_url)
     if rb and rb.status_code == 200:
         bsoup = BeautifulSoup(rb.text, "html.parser")
@@ -419,26 +445,19 @@ async def _run_search_query(client: httpx.AsyncClient, query: str) -> list[dict]
         if bresults:
             return bresults
 
-    # Yahoo Search fallback when DuckDuckGo & Bing rate-limit
-    yahoo_url = f"https://search.yahoo.com/search?p={quote_plus(query)}"
-    async with _DDG_SEM:
-        ry = await _fetch_with_retry(client, yahoo_url)
-    if ry and ry.status_code == 200:
-        from urllib.parse import unquote
-        ysoup = BeautifulSoup(ry.text, "html.parser")
-        yresults = []
-        for a in ysoup.select("a[href]")[:40]:
+    # DuckDuckGo HTML fallback (last resort — often returns 202 CAPTCHA from datacenter IPs)
+    ddg_url = f"https://html.duckduckgo.com/html/?q={quote_plus(query)}"
+    async with _get_search_sem():
+        r = await _fetch_with_retry(client, ddg_url)
+    if r and r.status_code == 200:
+        soup = BeautifulSoup(r.text, "html.parser")
+        results = []
+        for a in soup.select("a.result__a")[:5]:
             href = a.get("href", "")
-            if "/RU=" in href:
-                try:
-                    href = unquote(href.split("/RU=", 1)[1].split("/RK=", 1)[0])
-                except Exception:
-                    pass
-            if href.startswith("http") and "yahoo.com" not in href and "bing.com" not in href:
-                yresults.append({"url": href, "title": a.get_text(" ", strip=True), "snippet": ""})
-                if len(yresults) >= 5:
-                    break
-        return yresults
+            if href and (not site_dom or site_dom in href.lower()):
+                results.append({"url": href, "title": a.get_text(" ", strip=True), "snippet": ""})
+        if results:
+            return results
     return []
 
 

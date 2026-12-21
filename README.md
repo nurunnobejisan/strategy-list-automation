@@ -36,3 +36,49 @@ cp .env.example .env   # gitignored; or export the variables directly
 
 The **Force Refresh** toggle in the UI bypasses the cache regardless of `CACHE_TTL_SECONDS`. On Vercel, keep `GLOBAL_AUDIT_BUDGET_SECONDS` under the function timeout.
 
+
+## Live App
+
+<https://strategy-list-automation.vercel.app>
+
+## Architecture
+
+Python (FastAPI) service with focused modules:
+
+- `api/directories.py` — master directory list (166 directories & travel/event sites).
+- `api/audit_engine.py` — ground-truth crawl + citation audit engine.
+- `api/priority_engine.py` — outreach priority scoring.
+- `api/diff_engine.py` — diff between current and target directory lists.
+- `api/verifier.py` — tier checks (soft-404, tracking params, WAF/empty-page fallbacks).
+- `api/cache.py` — 24h TTL cache + force refresh.
+- `api/webhook_exporter.py` — outbound export hooks.
+
+## API
+
+- `GET /api/health`
+- `GET /api/directories`
+- `POST /api/extract`
+- `POST /api/audit`
+- `POST /api/audit/stream` (NDJSON stream)
+- `POST /api/audit/diff`
+- `POST /api/export/webhook`
+- `POST /api/export/google-sheets`
+
+## Testing
+
+```bash
+PYTHONPATH=. python3 -m pytest -v
+```
+
+## Limitations
+
+- Search recall depends on external services (Serper.dev with DuckDuckGo fallback); without `SERPER_API_KEY` recall is lower on obscure directories.
+- Tier-2 fallbacks (WAF/empty-page) use `BROWSER_RENDER_ENDPOINT` (default `r.jina.ai`) when configured.
+
+## Ecosystem
+
+Part of the Bangla AI & search stack (SEO-Studio sync automation).
+
+## License
+
+MIT. See [LICENSE](LICENSE).

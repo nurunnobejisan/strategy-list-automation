@@ -16,6 +16,7 @@ from api.directories import DEFAULT_DIRECTORIES
 from api.diff_engine import compare_snapshots
 from api.priority_engine import compute_row_priority
 from api.webhook_exporter import dispatch_webhook, filter_export_rows
+from api.crawler import crawl_website
 from api.audit_engine import (
     HEADERS,
     TIMEOUT,
@@ -39,6 +40,12 @@ GLOBAL_BUDGET = float(os.getenv("GLOBAL_AUDIT_BUDGET_SECONDS", "45.0"))
 
 class ExtractRequest(BaseModel):
     website_url: str
+
+
+class CrawlRequest(BaseModel):
+    website_url: str
+    max_depth: int = 2
+    max_urls: int = 25
 
 
 class DirectoryItem(BaseModel):
@@ -73,6 +80,15 @@ def get_directories():
 async def extract(req: ExtractRequest):
     known = {normalize_domain(d["url"]) for d in DEFAULT_DIRECTORIES}
     return await extract_ground_truth(req.website_url, known_domains=known)
+
+
+@app.post("/api/crawl")
+async def crawl_site(req: CrawlRequest):
+    return await crawl_website(
+        req.website_url,
+        max_depth=max(0, min(req.max_depth, 4)),
+        max_urls=max(1, min(req.max_urls, 100)),
+    )
 
 
 @app.post("/api/audit")

@@ -28,7 +28,10 @@ ADDRESS_RE = re.compile(
     r"\b\d{1,5}\s+[A-Za-z0-9.\s]{2,40}\s+(?:St|Street|Ave|Avenue|Blvd|Boulevard|Rd|Road|Dr|Drive|Ln|Lane|Way|Pkwy|Parkway|Hwy|Highway|Ct|Court|Pl|Place)\b[^\n]{0,40},\s*[A-Za-z\s]{2,25},?\s*[A-Z]{2}\s*\d{5}(?:-\d{4})?\b"
 )
 LEGAL_SUFFIX_RE = re.compile(r"\b(?:llc|inc|corp|co|ltd|lp|llp)\b\.?", re.IGNORECASE)
-GENERIC_PATH_RE = re.compile(r"/(?:search|tag|tags|category|categories|city|cities|state|states|directory)(?:/|\?|$)", re.IGNORECASE)
+GENERIC_PATH_RE = re.compile(
+    r"/(?:search|tag|tags|category|categories|city|cities|state|states|directory|blog|news|article|articles|press)(?:/|\?|$)|\.pdf(?:\?|$)",
+    re.IGNORECASE,
+)
 
 SCHEMA_TYPES = {
     "LocalBusiness", "Hotel", "LodgingBusiness", "Organization",

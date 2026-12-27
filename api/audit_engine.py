@@ -346,7 +346,9 @@ def _score_candidate(url: str, title: str, snippet: str, dir_domain: str, ground
     score = 0
     haystack = f"{url} {title} {snippet}".lower()
     core_words = [w for w in strip_legal_suffixes(ground_truth["business_name"]).lower().split() if len(w) > 2]
-    hits = sum(1 for w in core_words[:4] if w in haystack)
+    hits = sum(1 for w in core_words[:5] if w in haystack)
+    if len(core_words) >= 3 and hits < 2:
+        return -20
     score += hits * 20
 
     if ground_truth["domain"] in haystack:

@@ -17,6 +17,7 @@ from api.diff_engine import compare_snapshots
 from api.priority_engine import compute_row_priority
 from api.webhook_exporter import dispatch_webhook, filter_export_rows
 from api.crawler import crawl_website
+from api.seo_audit import evaluate_local_seo_and_geo
 from api.audit_engine import (
     HEADERS,
     TIMEOUT,
@@ -240,6 +241,23 @@ async def stream_audit(req: AuditRequest):
 class DiffRequest(BaseModel):
     baseline_snapshot: dict
     current_snapshot: dict
+
+
+class SeoAuditRequest(BaseModel):
+    ground_truth: dict = {}
+    crawl_result: dict | None = None
+    nap_score: dict | None = None
+    rows: list[dict] = []
+
+
+@app.post("/api/seo-audit")
+def seo_audit(req: SeoAuditRequest):
+    return evaluate_local_seo_and_geo(
+        ground_truth=req.ground_truth,
+        crawl_result=req.crawl_result,
+        nap_score=req.nap_score,
+        rows=req.rows,
+    )
 
 
 @app.post("/api/audit/diff")

@@ -231,6 +231,22 @@ async def extract_ground_truth(website_url: str, known_domains: set[str] | None 
                     result["confidence"]["address"] = "medium" if result["address"] else "low"
                     return result
             elif not resp or resp.status_code >= 400:
+                # Tier 3: Enrich phone & address from search snippets when both direct and reader fetches fail
+                if result["business_name"] and (not result["phone"] or not result["address"]):
+                    try:
+                        cands = await _run_search_query(client, f'"{result["business_name"]}" phone address')
+                        for c in cands:
+                            snip = f"{c.get('title', '')} {c.get('snippet', '')}"
+                            if not result["phone"]:
+                                phs = [p.strip() for p in PHONE_RE.findall(snip) if "." not in p or re.search(r"\d{3}\.\d{3}\.\d{4}", p)]
+                                if phs:
+                                    result["phone"] = phs[0]
+                            if not result["address"]:
+                                am = ADDRESS_RE.search(snip)
+                                if am:
+                                    result["address"] = am.group(0).strip()
+                    except Exception:
+                        pass
                 result["error"] = f"HTTP {resp.status_code}" if resp else "Connection failed"
                 return result
 

@@ -349,6 +349,10 @@ async def extract_ground_truth(website_url: str, known_domains: set[str] | None 
         "address": "high" if result["address"] else "low",
         "domain": "high",
     }
+    if not result["city"] and result["address"] and "," in result["address"]:
+        parts = [p.strip() for p in result["address"].split(",")]
+        if len(parts) >= 2 and parts[-2]:
+            result["city"] = parts[-2]
     return result
 
 

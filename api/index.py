@@ -375,6 +375,23 @@ def export_xlsx(req: XlsxExportRequest):
         for rec in req.seo_audit.get("recommendations", []):
             ws3.append([f"[{rec.get('priority', '')}] {rec.get('issue', '')}", rec.get("action", "")])
 
+    ws4 = wb.create_sheet("Outreach Scripts")
+    s4_headers = ["Target Domain", "Action Type", "Contact / Submit URL", "Subject Line", "Outreach Email"]
+    ws4.append(s4_headers)
+    for cell in ws4[1]:
+        cell.fill = header_fill
+        cell.font = header_font
+    for r in req.rows:
+        if r.get("outreach_status") in ("Exist with Error", "Opportunity", "AM Approved"):
+            pkt = generate_outreach_packet(req.ground_truth, r)
+            ws4.append([
+                r.get("site_name", ""),
+                r.get("outreach_status", ""),
+                r.get("signup_url", "") or r.get("preview_url", "") or r.get("site_url", ""),
+                pkt["email_subject"],
+                pkt["email_body"],
+            ])
+
     buf = io.BytesIO()
     wb.save(buf)
     buf.seek(0)

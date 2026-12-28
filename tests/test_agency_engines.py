@@ -29,6 +29,6 @@ def test_export_xlsx_two_sheets():
     })
     assert res.status_code == 200
     wb = openpyxl.load_workbook(io.BytesIO(res.content))
-    assert wb.sheetnames == ["Strategy List", "Competitors Already Listed Here", "Website & SEO Audit"]
+    assert wb.sheetnames == ["Strategy List", "Competitors Already Listed Here", "Website & SEO Audit", "Outreach Scripts"]
     assert wb["Strategy List"].cell(2, 1).value == "Yelp"
     assert wb["Competitors Already Listed Here"].cell(2, 2).value == "visitmusiccity.com"

@@ -326,6 +326,7 @@
         <button class="secondary" onclick="switchTab('citations')" id="tabCitations" style="border-color:var(--accent);">Citation Audit</button>
         <button class="secondary" onclick="switchTab('crawler')" id="tabCrawler">Website Crawler</button>
         <button class="secondary" onclick="switchTab('seo')" id="tabSeo">Local SEO &amp; GEO</button>
+        <button class="secondary" onclick="switchTab('competitors')" id="tabCompetitors">Competitors Gap</button>
       </div>
       <div id="crawlerPanel" style="display:none;padding:16px;margin-bottom:16px;border:1px solid var(--border);border-radius:8px;">
         <h3 style="margin-top:0;">Website Crawler Results</h3>
@@ -336,6 +337,11 @@
         <h3 style="margin-top:0;">Local SEO &amp; GEO Readiness</h3>
         <div id="seoScore" style="font-size:18px;font-weight:700;margin-bottom:10px;">Run an audit to evaluate readiness.</div>
         <div id="seoRecs" style="display:flex;flex-direction:column;gap:8px;font-size:13px;"></div>
+      </div>
+      <div id="competitorsPanel" style="display:none;padding:16px;margin-bottom:16px;border:1px solid var(--border);border-radius:8px;">
+        <h3 style="margin-top:0;">Competitors Already Listed Here (Sheet 2)</h3>
+        <div id="competitorsMeta" style="font-size:13px;color:var(--muted);margin-bottom:10px;">Run an audit to discover competitor citation gaps.</div>
+        <div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:13px;"><thead><tr><th style="text-align:left;padding:6px;">Priority</th><th style="text-align:left;padding:6px;">Domain</th><th style="text-align:left;padding:6px;">Competitors Linking</th><th style="text-align:left;padding:6px;">Category</th><th style="text-align:left;padding:6px;">How to Get Link</th><th style="text-align:left;padding:6px;">Cost / Effort</th></tr></thead><tbody id="competitorsBody"></tbody></table></div>
       </div>
       <div id="citationsPanel" style="overflow-x:auto;">
         <table>
@@ -734,10 +740,13 @@
       $('citationsPanel').style.display = tab === 'citations' ? 'block' : 'none';
       $('crawlerPanel').style.display = tab === 'crawler' ? 'block' : 'none';
       $('seoPanel').style.display = tab === 'seo' ? 'block' : 'none';
-      ['tabCitations', 'tabCrawler', 'tabSeo'].forEach(id => $(id).style.borderColor = 'var(--border)');
-      const activeId = tab === 'citations' ? 'tabCitations' : (tab === 'crawler' ? 'tabCrawler' : 'tabSeo');
-      $(activeId).style.borderColor = 'var(--accent)';
+      $('competitorsPanel').style.display = tab === 'competitors' ? 'block' : 'none';
+      ['tabCitations', 'tabCrawler', 'tabSeo', 'tabCompetitors'].forEach(id => $(id).style.borderColor = 'var(--border)');
+      const activeMap = { citations: 'tabCitations', crawler: 'tabCrawler', seo: 'tabSeo', competitors: 'tabCompetitors' };
+      $(activeMap[tab] || 'tabCitations').style.borderColor = 'var(--accent)';
     }
+
+    window._competitorGapRows = [];
 
     async function runCrawlAndSeoAudit(url, gt, napScore, rows) {
       let crawlRes = null;
@@ -756,6 +765,16 @@
           const seo = await sr.json();
           $('seoScore').textContent = `Readiness Score: ${seo.readiness_score}/100`;
           $('seoRecs').innerHTML = (seo.recommendations || []).map(r => `<div style="padding:8px;border:1px solid var(--border);border-radius:6px;"><strong>[${r.priority}] ${r.issue}</strong> — ${r.action}<div style="color:var(--muted);font-size:12px;">Evidence: ${r.evidence}</div></div>`).join('') || '<div>No critical issues detected.</div>';
+        }
+      } catch (e) {}
+      try {
+        const comps = [$('comp1').value.trim(), $('comp2').value.trim()].filter(Boolean);
+        const cg = await fetch('/api/competitors/gap', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ground_truth: gt, competitors: comps }) });
+        if (cg.ok) {
+          const data = await cg.json();
+          window._competitorGapRows = data.rows || [];
+          $('competitorsMeta').textContent = `${window._competitorGapRows.length} competitor citation gap opportunities found.`;
+          $('competitorsBody').innerHTML = window._competitorGapRows.map(r => `<tr><td style="padding:6px;">${r.Priority}</td><td style="padding:6px;">${r.Domain}</td><td style="padding:6px;">${r['Competitors linking (# links)']}</td><td style="padding:6px;">${r.Category}</td><td style="padding:6px;">${r['How to get the link']}</td><td style="padding:6px;">${r['Cost / effort']}</td></tr>`).join('');
         }
       } catch (e) {}
     }

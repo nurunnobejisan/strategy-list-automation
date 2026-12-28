@@ -8,7 +8,7 @@ import time
 import httpx
 import json
 from fastapi import FastAPI
-from fastapi.responses import StreamingResponse
+from fastapi.responses import StreamingResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
@@ -18,6 +18,8 @@ from api.priority_engine import compute_row_priority
 from api.webhook_exporter import dispatch_webhook, filter_export_rows
 from api.crawler import crawl_website
 from api.seo_audit import evaluate_local_seo_and_geo
+from api.discovery_engine import discover_local_directories
+from api.competitor_engine import build_competitor_gap_playbook
 from api.audit_engine import (
     HEADERS,
     TIMEOUT,
@@ -281,6 +283,71 @@ class GoogleSheetsExportRequest(BaseModel):
     export_filter: str = "all"
     ground_truth: dict = {}
     rows: list[dict] = []
+
+
+class DiscoverRequest(BaseModel):
+    ground_truth: dict = {}
+    max_results: int = 20
+
+
+@app.post("/api/discover")
+async def discover_dirs(req: DiscoverRequest):
+    known = {normalize_domain(d["url"]) for d in DEFAULT_DIRECTORIES}
+    items = await discover_local_directories(req.ground_truth, existing_domains=known, max_results=min(req.max_results, 30))
+    return {"discovered": items, "count": len(items)}
+
+
+class CompetitorGapRequest(BaseModel):
+    ground_truth: dict = {}
+    competitors: list[str] = []
+
+
+@app.post("/api/competitors/gap")
+async def competitor_gap(req: CompetitorGapRequest):
+    rows = await build_competitor_gap_playbook(req.ground_truth, competitors=req.competitors)
+    return {"rows": rows, "count": len(rows)}
+
+
+class XlsxExportRequest(BaseModel):
+    rows: list[dict] = []
+    competitor_rows: list[dict] = []
+
+
+@app.post("/api/export/xlsx")
+def export_xlsx(req: XlsxExportRequest):
+    import io
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    ws1 = wb.active
+    ws1.title = "Strategy List"
+    s1_headers = ["Site Name", "Site URL", "Domain Authority", "Preview URL", "AM Review Status", "Outreach Status", "Outreach Notes"]
+    ws1.append(s1_headers)
+    for r in req.rows:
+        ws1.append([
+            r.get("site_name", ""),
+            r.get("site_url", ""),
+            r.get("domain_authority", ""),
+            r.get("preview_url", ""),
+            r.get("am_review_status", ""),
+            r.get("outreach_status", ""),
+            r.get("outreach_notes", ""),
+        ])
+
+    ws2 = wb.create_sheet("Competitors Already Listed Here")
+    s2_headers = ["Priority", "Domain", "Authority Score", "Competitors linking (# links)", "Category", "Why it's relevant", "How to get the link", "Cost / effort"]
+    ws2.append(s2_headers)
+    for c in req.competitor_rows:
+        ws2.append([c.get(h, "") for h in s2_headers])
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="strategy_list_deliverable.xlsx"'},
+    )
 
 
 @app.post("/api/export/webhook")

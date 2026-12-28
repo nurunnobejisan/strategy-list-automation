@@ -20,6 +20,7 @@ from api.crawler import crawl_website
 from api.seo_audit import evaluate_local_seo_and_geo
 from api.discovery_engine import discover_local_directories
 from api.competitor_engine import build_competitor_gap_playbook
+from api.outreach_generator import generate_outreach_packet
 from api.audit_engine import (
     HEADERS,
     TIMEOUT,
@@ -306,6 +307,16 @@ class CompetitorGapRequest(BaseModel):
 async def competitor_gap(req: CompetitorGapRequest):
     rows = await build_competitor_gap_playbook(req.ground_truth, competitors=req.competitors)
     return {"rows": rows, "count": len(rows)}
+
+
+class OutreachDraftRequest(BaseModel):
+    ground_truth: dict = {}
+    row: dict = {}
+
+
+@app.post("/api/outreach/draft")
+def draft_outreach(req: OutreachDraftRequest):
+    return generate_outreach_packet(req.ground_truth, req.row)
 
 
 class XlsxExportRequest(BaseModel):

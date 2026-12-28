@@ -322,18 +322,27 @@ def draft_outreach(req: OutreachDraftRequest):
 class XlsxExportRequest(BaseModel):
     rows: list[dict] = []
     competitor_rows: list[dict] = []
+    ground_truth: dict = {}
+    seo_audit: dict = {}
 
 
 @app.post("/api/export/xlsx")
 def export_xlsx(req: XlsxExportRequest):
     import io
     import openpyxl
+    from openpyxl.styles import Font, PatternFill
 
     wb = openpyxl.Workbook()
+    header_fill = PatternFill(start_color="1E293B", end_color="1E293B", fill_type="solid")
+    header_font = Font(bold=True, color="FFFFFF")
+
     ws1 = wb.active
     ws1.title = "Strategy List"
     s1_headers = ["Site Name", "Site URL", "Domain Authority", "Preview URL", "AM Review Status", "Outreach Status", "Outreach Notes"]
     ws1.append(s1_headers)
+    for cell in ws1[1]:
+        cell.fill = header_fill
+        cell.font = header_font
     for r in req.rows:
         ws1.append([
             r.get("site_name", ""),
@@ -348,8 +357,23 @@ def export_xlsx(req: XlsxExportRequest):
     ws2 = wb.create_sheet("Competitors Already Listed Here")
     s2_headers = ["Priority", "Domain", "Authority Score", "Competitors linking (# links)", "Category", "Why it's relevant", "How to get the link", "Cost / effort"]
     ws2.append(s2_headers)
+    for cell in ws2[1]:
+        cell.fill = header_fill
+        cell.font = header_font
     for c in req.competitor_rows:
         ws2.append([c.get(h, "") for h in s2_headers])
+
+    ws3 = wb.create_sheet("Website & SEO Audit")
+    ws3.append(["Field", "Value"])
+    for cell in ws3[1]:
+        cell.fill = header_fill
+        cell.font = header_font
+    for k in ("business_name", "website_url", "phone", "address", "city", "extraction_source"):
+        ws3.append([k, req.ground_truth.get(k, "")])
+    if req.seo_audit:
+        ws3.append(["GEO/Local SEO Readiness Score", req.seo_audit.get("readiness_score", "")])
+        for rec in req.seo_audit.get("recommendations", []):
+            ws3.append([f"[{rec.get('priority', '')}] {rec.get('issue', '')}", rec.get("action", "")])
 
     buf = io.BytesIO()
     wb.save(buf)

@@ -36,7 +36,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-GLOBAL_BUDGET = float(os.getenv("GLOBAL_AUDIT_BUDGET_SECONDS", "45.0"))
+GLOBAL_BUDGET = float(os.getenv("GLOBAL_AUDIT_BUDGET_SECONDS", "8.0" if os.getenv("VERCEL") else "45.0"))
 
 
 class ExtractRequest(BaseModel):
@@ -159,7 +159,7 @@ async def stream_audit(req: AuditRequest):
     async def event_gen():
         start = time.monotonic()
         all_dirs = [d.model_dump() for d in req.directories] if req.directories else DEFAULT_DIRECTORIES
-        batch_size = int(os.getenv("AUDIT_BATCH_SIZE", "25"))
+        batch_size = int(os.getenv("AUDIT_BATCH_SIZE", "10"))
         dirs = all_dirs[req.offset : req.offset + batch_size]
         known = {normalize_domain(d["url"]) for d in all_dirs}
 

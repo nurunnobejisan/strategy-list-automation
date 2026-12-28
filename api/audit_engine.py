@@ -353,6 +353,10 @@ async def extract_ground_truth(website_url: str, known_domains: set[str] | None 
         parts = [p.strip() for p in result["address"].split(",")]
         if len(parts) >= 2 and parts[-2]:
             result["city"] = parts[-2]
+    result["extraction_source"] = (
+        "search_enrichment" if result.get("error") and (result["phone"] or result["address"])
+        else ("url_slug_only" if result.get("error") else "direct_html")
+    )
     return result
 
 
@@ -371,12 +375,17 @@ def _score_candidate(url: str, title: str, snippet: str, dir_domain: str, ground
         return -20
     score += hits * 20
 
+    gt_phone = normalize_phone(ground_truth.get("phone", ""))
+    gt_city = (ground_truth.get("city") or "").strip().lower()
+    city_match = bool(gt_city and (gt_city in haystack or gt_city.replace(" ", "-") in haystack))
+    if len(core_words) >= 3 and gt_city and not city_match and (not gt_phone or gt_phone not in re.sub(r"\D", "", haystack)):
+        return -40
+
     if ground_truth["domain"] in haystack:
         score += 40
-    gt_phone = normalize_phone(ground_truth.get("phone", ""))
     if gt_phone and gt_phone in re.sub(r"\D", "", haystack):
         score += 35
-    if ground_truth.get("city") and ground_truth["city"].lower() in haystack:
+    if gt_city and gt_city in haystack:
         score += 15
     return score
 

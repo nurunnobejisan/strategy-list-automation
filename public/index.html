@@ -322,7 +322,22 @@
           <button id="summaryBtn" class="secondary">Shareable Summary</button>
         </div>
       </div>
-      <div style="overflow-x:auto;">
+      <div class="tab-bar" style="display:flex;gap:8px;margin-bottom:12px;">
+        <button class="secondary" onclick="switchTab('citations')" id="tabCitations" style="border-color:var(--accent);">Citation Audit</button>
+        <button class="secondary" onclick="switchTab('crawler')" id="tabCrawler">Website Crawler</button>
+        <button class="secondary" onclick="switchTab('seo')" id="tabSeo">Local SEO &amp; GEO</button>
+      </div>
+      <div id="crawlerPanel" style="display:none;padding:16px;margin-bottom:16px;border:1px solid var(--border);border-radius:8px;">
+        <h3 style="margin-top:0;">Website Crawler Results</h3>
+        <div id="crawlerStats" style="display:flex;gap:16px;flex-wrap:wrap;margin-bottom:12px;font-size:13px;color:var(--muted);">Run an audit to crawl pages.</div>
+        <div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:13px;"><thead><tr><th style="text-align:left;padding:6px;">URL</th><th style="text-align:left;padding:6px;">Class</th><th style="text-align:left;padding:6px;">Title</th><th style="text-align:left;padding:6px;">Status</th></tr></thead><tbody id="crawlerBody"></tbody></table></div>
+      </div>
+      <div id="seoPanel" style="display:none;padding:16px;margin-bottom:16px;border:1px solid var(--border);border-radius:8px;">
+        <h3 style="margin-top:0;">Local SEO &amp; GEO Readiness</h3>
+        <div id="seoScore" style="font-size:18px;font-weight:700;margin-bottom:10px;">Run an audit to evaluate readiness.</div>
+        <div id="seoRecs" style="display:flex;flex-direction:column;gap:8px;font-size:13px;"></div>
+      </div>
+      <div id="citationsPanel" style="overflow-x:auto;">
         <table>
           <thead>
             <tr>
@@ -424,19 +439,30 @@
       let totalElapsedMs = 0;
 
       while (nextOffset !== null) {
-        const res = await fetch('/api/audit/stream', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            website_url: url,
-            business_name: bizName || null,
-            phone: phone || null,
-            force_refresh: forceRefresh,
-            offset: nextOffset,
-            competitor_urls: compUrls,
-            target_vertical: $('targetVertical').value
-          })
-        });
+        let res = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            res = await fetch('/api/audit/stream', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                website_url: url,
+                business_name: bizName || null,
+                phone: phone || null,
+                force_refresh: forceRefresh,
+                offset: nextOffset,
+                competitor_urls: compUrls,
+                target_vertical: $('targetVertical').value
+              })
+            });
+            if (res.ok) break;
+          } catch (e) {}
+          await new Promise(r => setTimeout(r, 800 * (attempt + 1)));
+        }
+        if (!res || !res.ok) {
+          $('statusMsg').textContent = `Batch at offset ${nextOffset} failed after retries. Showing ${counts.total} audited.`;
+          break;
+        }
 
         nextOffset = null;
         const reader = res.body.getReader();
@@ -494,6 +520,7 @@
                 }
                 saveSnapshot({ website_url: $('websiteUrl').value.trim(), domain: $('websiteUrl').value.trim(), business_name: $('bizName').value.trim() }, allRows, ev.nap_score);
                 $('statusMsg').textContent = `Complete: ${counts.total} audited in ${(totalElapsedMs / 1000).toFixed(1)}s (${counts.cache_hits} cache hits).`;
+                runCrawlAndSeoAudit(url, { business_name: $('bizName').value.trim(), phone: $('bizPhone').value.trim(), address: $('bizAddress').value.trim(), website_url: url }, ev.nap_score, allRows);
               }
             }
           }
@@ -702,6 +729,36 @@
       await navigator.clipboard.writeText($('summaryContent').innerText);
       $('statusMsg').textContent = 'Copied Executive Summary to clipboard.';
     };
+
+    function switchTab(tab) {
+      $('citationsPanel').style.display = tab === 'citations' ? 'block' : 'none';
+      $('crawlerPanel').style.display = tab === 'crawler' ? 'block' : 'none';
+      $('seoPanel').style.display = tab === 'seo' ? 'block' : 'none';
+      ['tabCitations', 'tabCrawler', 'tabSeo'].forEach(id => $(id).style.borderColor = 'var(--border)');
+      const activeId = tab === 'citations' ? 'tabCitations' : (tab === 'crawler' ? 'tabCrawler' : 'tabSeo');
+      $(activeId).style.borderColor = 'var(--accent)';
+    }
+
+    async function runCrawlAndSeoAudit(url, gt, napScore, rows) {
+      let crawlRes = null;
+      try {
+        const cr = await fetch('/api/crawl', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ website_url: url, max_depth: 2, max_urls: 15 }) });
+        if (cr.ok) {
+          crawlRes = await cr.json();
+          const st = crawlRes.stats || {};
+          $('crawlerStats').innerHTML = `<span>Discovered: <strong>${st.discovered ?? 0}</strong></span><span>Crawled: <strong>${st.crawled ?? 0}</strong></span><span>Failed: <strong>${st.failed ?? 0}</strong></span><span>Blocked (robots): <strong>${st.blocked_by_robots ?? 0}</strong></span>`;
+          $('crawlerBody').innerHTML = (crawlRes.pages || []).map(p => `<tr><td style="padding:6px;">${p.url}</td><td style="padding:6px;">${p.classification}</td><td style="padding:6px;">${p.title || '—'}</td><td style="padding:6px;">${p.status_code}</td></tr>`).join('');
+        }
+      } catch (e) {}
+      try {
+        const sr = await fetch('/api/seo-audit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ground_truth: gt, crawl_result: crawlRes, nap_score: napScore, rows }) });
+        if (sr.ok) {
+          const seo = await sr.json();
+          $('seoScore').textContent = `Readiness Score: ${seo.readiness_score}/100`;
+          $('seoRecs').innerHTML = (seo.recommendations || []).map(r => `<div style="padding:8px;border:1px solid var(--border);border-radius:6px;"><strong>[${r.priority}] ${r.issue}</strong> — ${r.action}<div style="color:var(--muted);font-size:12px;">Evidence: ${r.evidence}</div></div>`).join('') || '<div>No critical issues detected.</div>';
+        }
+      } catch (e) {}
+    }
   </script>
   <div id="summaryModal" style="display:none;position:fixed;inset:0;background:rgba(16,24,40,0.6);z-index:50;padding:24px;overflow:auto;">
     <div class="card" style="max-width:760px;margin:20px auto;position:relative;">

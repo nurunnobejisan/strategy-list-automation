@@ -21,6 +21,8 @@ from api.seo_audit import evaluate_local_seo_and_geo
 from api.discovery_engine import discover_local_directories
 from api.competitor_engine import build_competitor_gap_playbook
 from api.outreach_generator import generate_outreach_packet
+from api.roadmap_engine import build_90_day_roadmap
+from api.security import sanitize_spreadsheet_cell
 from api.audit_engine import (
     HEADERS,
     TIMEOUT,
@@ -319,6 +321,19 @@ def draft_outreach(req: OutreachDraftRequest):
     return generate_outreach_packet(req.ground_truth, req.row)
 
 
+class RoadmapRequest(BaseModel):
+    ground_truth: dict = {}
+    rows: list[dict] = []
+    competitor_rows: list[dict] = []
+    seo_audit: dict = {}
+
+
+@app.post("/api/roadmap")
+def roadmap(req: RoadmapRequest):
+    items = build_90_day_roadmap(req.ground_truth, req.rows, req.competitor_rows, req.seo_audit)
+    return {"roadmap": items, "count": len(items)}
+
+
 class XlsxExportRequest(BaseModel):
     rows: list[dict] = []
     competitor_rows: list[dict] = []
@@ -391,6 +406,15 @@ def export_xlsx(req: XlsxExportRequest):
                 pkt["email_subject"],
                 pkt["email_body"],
             ])
+
+    ws5 = wb.create_sheet("90-Day Roadmap")
+    s5_headers = ["Month / Sprint", "Action Item", "Target Domain / Page", "Category", "Priority", "Expected Impact", "Owner", "Status"]
+    ws5.append(s5_headers)
+    for cell in ws5[1]:
+        cell.fill = header_fill
+        cell.font = header_font
+    for item in build_90_day_roadmap(req.ground_truth, req.rows, req.competitor_rows, req.seo_audit):
+        ws5.append([sanitize_spreadsheet_cell(item.get(h, "")) for h in s5_headers])
 
     buf = io.BytesIO()
     wb.save(buf)

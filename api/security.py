@@ -60,3 +60,11 @@ def validate_public_url(url: str) -> tuple[bool, str]:
         return True, ""
 
     return True, ""
+
+
+def sanitize_spreadsheet_cell(val: object) -> str:
+    """Prevent CSV/Excel formula injection by prefixing leading =, +, -, @ with a single quote."""
+    s = "" if val is None else str(val)
+    if s and s[0] in ("=", "+", "-", "@"):
+        return "'" + s
+    return s
